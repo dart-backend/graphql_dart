@@ -42,6 +42,8 @@ The generators are needed only to generate GraphQL types from your models, as be
 
 Using this package is much like GraphQL.js: define a schema, and mount `graphQLHttp` in your router to serve it. Introspection is supported, so you can explore the API with GraphiQL.
 
+Queries can be sent by GET or POST, and mutations by POST only.
+
 A schema has a *query* type, of the operations that read data, and optionally a *mutation* type, of those that change it, and a *subscription* type, of real-time events (see [Subscriptions](#subscriptions)).
 
 Here, `todoGraphQLType` is generated from the `TodoEntity` model by `package:graphql_generator2` (see [Generating Types](#generating-types)), so GraphQL knows the model without duplicated effort. Run `dart run build_runner build` to generate it:

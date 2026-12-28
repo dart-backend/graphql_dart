@@ -12,6 +12,7 @@ class SelectionSetContext extends Node {
   /// The selections to be applied.
   List<SelectionContext> selections = [];
 
+  /// Creates this node from its tokens and child nodes.
   SelectionSetContext(this.lBraceToken, this.rBraceToken);
 
   /// A synthetic [SelectionSetContext] produced from a set of [selections].

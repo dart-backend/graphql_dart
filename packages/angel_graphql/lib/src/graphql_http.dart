@@ -9,8 +9,10 @@ import 'package:graphql_parser2/graphql_parser2.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
 
+/// The content type of a request whose body is the query itself.
 final ContentType graphQlContentType = ContentType('application', 'graphql');
 
+/// Validates the body, or the query parameters, of a request of [graphQLHttp].
 final Validator graphQlPostBody = Validator({
   'query*': isNonEmptyString,
   'operationName': isNonEmptyString,
@@ -67,6 +69,9 @@ void _setFile(Map<String, dynamic> variables, Object? path, UploadedFile file) {
 ///
 /// Follows the guidelines listed here:
 /// https://graphql.org/learn/serving-over-http/
+///
+/// A GET request cannot run a mutation, and is answered with status 405:
+/// other sites can make a browser send one.
 RequestHandler graphQLHttp(
   GraphQL graphQL, {
   Function(RequestContext, ResponseContext, Stream<Map<String, dynamic>>)?
@@ -117,6 +122,23 @@ RequestHandler graphQLHttp(
           );
         }
         variables = foldToStringDynamic(given as Map?);
+      }
+
+      if (req.method == 'GET') {
+        var parser = Parser(scan(text, sourceUrl: 'input'));
+        var document = parser.parseDocument();
+        // Syntax errors are reported by parseAndExecute.
+        if (parser.errors.isEmpty &&
+            graphQL
+                .getOperation(document, operationName as String?)
+                .isMutation) {
+          res.statusCode = HttpStatus.methodNotAllowed;
+          res.headers['allow'] = 'POST';
+          throw AngelHttpException(
+            statusCode: HttpStatus.methodNotAllowed,
+            message: 'A mutation must be sent as a POST request.',
+          );
+        }
       }
 
       return await sendGraphQLResponse(
@@ -228,7 +250,7 @@ RequestHandler graphQLHttp(
       errors.addAll(e.errors.map((ee) => GraphQLExceptionError(ee)).toList());
       return GraphQLException(errors).toJson();
     } on SyntaxError catch (e) {
-      return GraphQLException.fromSourceSpan(e.message, e.span!);
+      return GraphQLException.fromSourceSpan(e.message, e.span!).toJson();
     } on GraphQLException catch (e) {
       return e.toJson();
     } catch (e, st) {

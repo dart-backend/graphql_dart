@@ -4,7 +4,7 @@ import '../token.dart';
 import 'node.dart';
 import 'input_value.dart';
 
-/// An argument passed to a [FieldContext].
+/// An argument passed to a `FieldContext`.
 class ArgumentContext extends Node {
   /// The source tokens.
   final Token nameToken, colonToken;
@@ -12,6 +12,7 @@ class ArgumentContext extends Node {
   /// The value of the argument.
   final InputValueContext value;
 
+  /// Creates this node from its tokens and child nodes.
   ArgumentContext(this.nameToken, this.colonToken, this.value);
 
   // Use [value] instead.

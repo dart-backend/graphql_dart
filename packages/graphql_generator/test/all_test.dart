@@ -125,6 +125,21 @@ class Item$ {
     expect(await compileErrors(source), isEmpty);
   }, timeout: timeout);
 
+  test('keeps the backslashes and blank lines of a doc comment', () async {
+    const source = r'''
+@graphQLClass
+class Item {
+  /// Matches \d+, not \u.
+  ///
+  /// It's a code.
+  String? code;
+}
+''';
+    var code = await generate(source);
+    expect(code, contains(r"'Matches \\d+, not \\u.\n\nIt\'s a code.'"));
+    expect(await compileErrors(source), isEmpty);
+  }, timeout: timeout);
+
   test('names the generated class of a model in its error', () async {
     var code = await generate('''
 @serializable

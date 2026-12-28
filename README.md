@@ -66,7 +66,7 @@ Without Angel3, `graphql_server2`'s `GraphQL.parseAndExecute` runs a request in 
 
 ## Upgrading
 
-This release changes the major version of every package. The main changes:
+`graphql_server2` 9.0.0, `angel3_graphql` 10.0.0 and 8.0.0 of the other packages have breaking changes. The main changes:
 
 * `graphql_server2` no longer has `dart:mirrors` helpers such as `convertDartType`: generate types with `graphql_generator2`, whose fields now have resolvers, so resolvers can return model objects as well as maps.
 * `graphql_server2` and `angel3_graphql` serve subscriptions with the `graphql-transport-ws` protocol of current clients, such as Apollo Client 3, urql and GraphiQL 2, as well as the older protocol, and `angel3_graphql` serves GraphiQL 4.

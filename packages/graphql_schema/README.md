@@ -165,7 +165,7 @@ final colorType = enumType('Color', {'RED': Color.red, 'GREEN': Color.green});
 final sizeType = enumTypeFromStrings('Size', ['SMALL', 'LARGE']);
 ```
 
-A resolver can return the Dart value, such as `Color.red`, which is output as its name, `RED`. A Dart enum value named like one of the type's names, such as a `Size.SMALL`, is output as that name too, so a model serialized to a map, which keeps its enum values, can be returned.
+A resolver can return the Dart value, such as `Color.red`, which is output as its name, `RED`. A Dart enum value named like one of the type's names, such as a `Size.SMALL`, is output as that name too, and so is its index, so a model serialized to a map, which holds one or the other, can be returned.
 
 ## Input objects
 
@@ -180,6 +180,8 @@ final todoInput = inputObjectType(
   ],
 );
 ```
+
+`inputField` takes a `defaultValue`, which an omitted field is given.
 
 `coerceToInputObject()` builds the input type of an object type, named `${name}Input`. It is built once, and shared by every field that refers to the object type, so a type that refers to itself works. A field whose type cannot be an input is left out if it is nullable, such as a union or an interface; a non-null one, an interface itself, or an object with no input fields left, throws an `UnsupportedError`.
 

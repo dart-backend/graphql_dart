@@ -5,7 +5,7 @@ import 'field_name.dart';
 import 'node.dart';
 import 'selection_set.dart';
 
-/// A field in a GraphQL [SelectionSet].
+/// A field in a GraphQL `SelectionSetContext`.
 class FieldContext extends Node with Directives {
   /// The name of this field.
   final FieldNameContext fieldName;
@@ -16,6 +16,7 @@ class FieldContext extends Node with Directives {
   /// The list of selections to resolve on an object.
   final SelectionSetContext? selectionSet;
 
+  /// Creates this node from its tokens and child nodes.
   FieldContext(this.fieldName, [this.selectionSet]);
 
   @override

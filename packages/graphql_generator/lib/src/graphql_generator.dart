@@ -13,11 +13,11 @@ import 'package:recase/recase.dart';
 import 'package:source_gen/source_gen.dart';
 
 /// Generates GraphQL schemas, statically.
-Builder graphQLBuilder(_) {
+Builder graphQLBuilder(BuilderOptions _) {
   return SharedPartBuilder([_GraphQLGenerator()], 'graphql_generator2');
 }
 
-var _docComment = RegExp(r'^/// ', multiLine: true);
+var _docComment = RegExp(r'^/// ?', multiLine: true);
 
 /// [name], a Dart or GraphQL name, which goes into a generated string, with its
 /// `$`s escaped, as a Dart name may hold one. A name holds no backslash or
@@ -163,7 +163,7 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
 
     if (docString != null) {
       named['description'] = literalString2(
-        docString.replaceAll(_docComment, '').replaceAll('\n', '\\n'),
+        docString.replaceAll(_docComment, ''),
       );
     }
   }

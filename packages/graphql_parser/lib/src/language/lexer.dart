@@ -45,6 +45,11 @@ final Map<Pattern, TokenType> _patterns = {
   _name: TokenType.NAME,
 };
 
+/// Splits [text] into the tokens a `Parser` reads.
+///
+/// White space, comments and commas are skipped. [sourceUrl], a [Uri] or
+/// [String], names the source in error locations. Throws a [SyntaxError] on
+/// text that is not a token, such as an unterminated string.
 List<Token> scan(String text, {sourceUrl}) {
   var out = <Token>[];
   var scanner = SpanScanner(text, sourceUrl: sourceUrl);

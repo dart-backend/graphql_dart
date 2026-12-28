@@ -16,6 +16,7 @@ class VariableDefinitionContext extends Node with Directives {
   /// The default value of the variable.
   final DefaultValueContext? defaultValue;
 
+  /// Creates this node from its tokens and child nodes.
   VariableDefinitionContext(
     this.variable,
     this.colonToken,

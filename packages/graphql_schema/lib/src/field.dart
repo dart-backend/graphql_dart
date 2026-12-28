@@ -34,6 +34,7 @@ class GraphQLObjectField<Value, Serialized> {
   /// The reason that this field, if it is deprecated, was deprecated.
   final String? deprecationReason;
 
+  /// Creates a field; the `field` helper is a shorthand for this.
   GraphQLObjectField(
     this.name,
     this.type, {
@@ -52,10 +53,13 @@ class GraphQLObjectField<Value, Serialized> {
   /// Returns `true` if this field has a [deprecationReason].
   bool get isDeprecated => deprecationReason?.isNotEmpty == true;
 
+  /// Serializes [value] with this field's [type].
   FutureOr<Serialized> serialize(Value value) {
     return type.serialize(value);
   }
 
+  /// Calls [resolve] with [serialized] as the parent, or deserializes it with
+  /// [type] if this field has no resolver.
   FutureOr<Value>? deserialize(
     Serialized serialized, [
     Map<String, dynamic> argumentValues = const <String, dynamic>{},

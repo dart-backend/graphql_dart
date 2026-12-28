@@ -112,6 +112,39 @@ class TodoDecoder extends Converter<Map, Todo> {
 class TodoSerializer extends Codec<Todo, Map> {
   const TodoSerializer();
 
+  /// The name of the JSON Schema of [Todo].
+  static const String schemaName = 'Todo';
+
+  /// The JSON Schema of the map that [toMap] writes of [Todo], whose
+  /// models are `$ref`s to `#/components/schemas`.
+  static const Map<String, dynamic> jsonSchema = {
+    'type': 'object',
+    'properties': {
+      'id': {
+        'type': ['string', 'null'],
+      },
+      'created_at': {
+        'type': ['string', 'null'],
+        'format': 'date-time',
+      },
+      'updated_at': {
+        'type': ['string', 'null'],
+        'format': 'date-time',
+      },
+      'text': {
+        'type': ['string', 'null'],
+      },
+      'completed': {
+        'type': ['boolean', 'null'],
+      },
+      'completion_status': {
+        'type': ['integer', 'null'],
+        'enum': [0, 1, null],
+        'description': 'The index of CompletionStatus: COMPLETE, INCOMPLETE',
+      },
+    },
+  };
+
   @override
   TodoEncoder get encoder => const TodoEncoder();
 
@@ -133,8 +166,21 @@ class TodoSerializer extends Codec<Todo, Map> {
           : null,
       text: map['text'] as String?,
       completed: map['completed'] as bool?,
-      completionStatus: map['completion_status'] as CompletionStatus?,
+      completionStatus: map['completion_status'] is CompletionStatus
+          ? map['completion_status'] as CompletionStatus
+          : map['completion_status'] is String
+          ? CompletionStatus.values.byName(map['completion_status'] as String)
+          : map['completion_status'] is int
+          ? CompletionStatus.values[map['completion_status'] as int]
+          : null,
     );
+  }
+
+  /// Adds the JSON Schema of [Todo], and those of the models it
+  /// holds, to [schemas], by name.
+  static void addJsonSchemas(Map<String, Map<String, dynamic>> schemas) {
+    if (schemas.containsKey(schemaName)) return;
+    schemas[schemaName] = jsonSchema;
   }
 
   static Map<String, dynamic> toMap(TodoEntity? model) {
@@ -147,7 +193,9 @@ class TodoSerializer extends Codec<Todo, Map> {
       'updated_at': model.updatedAt?.toIso8601String(),
       'text': model.text,
       'completed': model.completed,
-      'completion_status': model.completionStatus,
+      'completion_status': model.completionStatus == null
+          ? null
+          : CompletionStatus.values.indexOf(model.completionStatus!),
     };
   }
 }

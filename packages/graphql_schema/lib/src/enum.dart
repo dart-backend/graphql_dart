@@ -42,6 +42,7 @@ class GraphQLEnumType<Value> extends GraphQLScalarType<Value, String> {
   @override
   final String? description;
 
+  /// Creates an enum type of [values].
   GraphQLEnumType(this.name, this.values, {this.description});
 
   @override
@@ -55,12 +56,14 @@ class GraphQLEnumType<Value> extends GraphQLScalarType<Value, String> {
     return found;
   }
 
-  /// Converts a Dart value to its name; a value that is already a name is
-  /// returned unchanged, and anything else as `null`.
+  /// Converts a Dart value, or the index of a Dart enum's value, to its name; a
+  /// value that is already a name is returned unchanged, and anything else as
+  /// `null`.
   @override
   String? convert(value) =>
       values.firstWhereOrNull((v) => v.value == value)?.name ??
       _nameOfDartEnum(value) ??
+      _nameOfIndex(value) ??
       (value is String ? value : null);
 
   /// The name of a Dart [Enum] value that one of [values] is named after, as
@@ -69,6 +72,22 @@ class GraphQLEnumType<Value> extends GraphQLScalarType<Value, String> {
       value is Enum && values.any((v) => v.name == value.name)
       ? value.name
       : null;
+
+  /// The name of the value at the index [index], as in a model serialized by
+  /// `angel3_serialize_generator` 10.1.0 or later, which writes an enum value
+  /// as its index.
+  ///
+  /// It is the index of a Dart [Enum] value, or the position among [values]
+  /// if they are strings, as those of a generated type, in declaration order.
+  String? _nameOfIndex(Object? index) {
+    if (index is! int || index < 0) return null;
+    for (var v in values) {
+      if (v.value case Enum e when e.index == index) return v.name;
+    }
+    return index < values.length && values.every((v) => v.value is String)
+        ? values[index].name
+        : null;
+  }
 
   @override
   Value deserialize(String serialized) {
@@ -122,6 +141,7 @@ class GraphQLEnumValue<Value> {
   /// The reason, if any, that this value was deprecated, if it indeed is deprecated.
   final String? deprecationReason;
 
+  /// Creates a value named [name], which stands for the Dart [value].
   GraphQLEnumValue(
     this.name,
     this.value, {

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:recase/recase.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
@@ -62,12 +64,7 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
       inputs: [GraphQLFieldInput('name', graphQLString.nonNullable())],
       resolve: (_, args) {
         var name = args['name'] as String?;
-        return allTypes.firstWhere(
-          (t) => t!.name == name,
-          orElse: () => throw GraphQLException.fromMessage(
-            'No type named "$name" exists.',
-          ),
-        );
+        return allTypes.firstWhereOrNull((t) => t?.name == name);
       },
     ),
   ];
@@ -333,15 +330,27 @@ T? _fetchFromInputValue<T>(
   }
 }
 
-dynamic _def(dynamic f, dynamic Function(dynamic) serializer) {
-  final val = f.defaultValue;
+/// The default value of an input as a GraphQL literal, which clients parse.
+String? _defaultLiteral(GraphQLType type, Object? value) =>
+    value == null ? null : _literal(type, type.serialize(value));
 
-  if (val != null) {
-    return serializer(val)?.toString();
-  }
+/// The GraphQL literal of [value], a serialized value of [type].
+String _literal(GraphQLType? type, Object? value) => switch ((type, value)) {
+  (_, null) => 'null',
+  (GraphQLNonNullableType(:var ofType), _) => _literal(ofType, value),
+  (GraphQLEnumType(), _) => '$value',
+  (_, List list) =>
+    '[${list.map((v) => _literal(type is GraphQLListType ? type.ofType : null, v)).join(', ')}]',
+  (_, Map map) =>
+    '{${map.entries.map((e) => '${e.key}: ${_literal(_inputFieldType(type, e.key), e.value)}').join(', ')}}',
+  (_, num() || bool()) => '$value',
+  _ => json.encode('$value'),
+};
 
-  return null;
-}
+GraphQLType? _inputFieldType(GraphQLType? type, Object? name) =>
+    type is GraphQLInputObjectType
+    ? type.inputFields.firstWhereOrNull((f) => f.name == name)?.type
+    : null;
 
 GraphQLObjectType _reflectInputValueType() {
   return _inputValueType ??= objectType(
@@ -367,8 +376,8 @@ GraphQLObjectType _reflectInputValueType() {
         graphQLString,
         resolve: (obj, _) => _fetchFromInputValue(
           obj,
-          (f) => _def(f, f.type.serialize),
-          (f) => _def(f, f.type.serialize),
+          (f) => _defaultLiteral(f.type, f.defaultValue),
+          (f) => _defaultLiteral(f.type, f.defaultValue),
         ),
       ),
     ],
@@ -444,6 +453,7 @@ GraphQLObjectType _reflectEnumValueType() {
   );
 }
 
+/// All types [schema] refers to, and [specifiedTypes] with theirs.
 List<GraphQLType?> fetchAllTypes(
   GraphQLSchema schema,
   List<GraphQLType?> specifiedTypes,
@@ -463,15 +473,20 @@ List<GraphQLType?> fetchAllTypes(
   return CollectTypes(data).types.toList();
 }
 
+/// Collects the types that some types refer to, themselves included.
 class CollectTypes {
+  /// The types found.
   Set<GraphQLType?> traversedTypes = {};
 
+  /// The types found; the same as [traversedTypes].
   Set<GraphQLType?> get types => traversedTypes;
 
+  /// Collects from each of [types].
   CollectTypes(Iterable<GraphQLType?> types) {
     types.forEach(_fetchAllTypesFromType);
   }
 
+  /// Collects from one object [type].
   CollectTypes.fromRootObject(GraphQLObjectType type) {
     _fetchAllTypesFromObject(type);
   }

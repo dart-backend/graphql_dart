@@ -11,6 +11,7 @@ class ListValueContext extends InputValueContext {
   /// The child values.
   final List<InputValueContext> values = [];
 
+  /// Creates this node from its tokens and child nodes.
   ListValueContext(this.lBracketToken, this.rBracketToken);
 
   /// Use [lBracketToken] instead.

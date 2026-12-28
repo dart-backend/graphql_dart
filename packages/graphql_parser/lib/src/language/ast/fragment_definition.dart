@@ -24,6 +24,7 @@ class FragmentDefinitionContext extends ExecutableDefinitionContext {
   /// The [String] value of the [nameToken].
   String? get name => nameToken!.text;
 
+  /// Creates this node from its tokens and child nodes.
   FragmentDefinitionContext(
     this.fragmentToken,
     this.nameToken,

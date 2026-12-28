@@ -39,8 +39,10 @@ class GraphQLSchema {
   /// subscriptions in its own way.
   final GraphQLObjectType? subscriptionType;
 
+  /// The directives introspection lists.
   final Iterable<GraphQLDirectiveType>? directiveTypes;
 
+  /// Creates a schema; executing queries needs a [queryType].
   GraphQLSchema({
     this.queryType,
     this.mutationType,
@@ -70,14 +72,18 @@ class GraphQLException implements Exception {
   /// A list of all specific errors, with text representation, that caused this exception.
   final List<GraphQLExceptionError> errors;
 
+  /// Creates an exception of [errors].
   GraphQLException(this.errors);
 
+  /// An exception of one error, without a location.
   factory GraphQLException.fromMessage(String message) {
     return GraphQLException([GraphQLExceptionError(message)]);
   }
 
+  /// An exception of one error, located at the start of [span].
   factory GraphQLException.fromSourceSpan(String message, FileSpan span) {
     return GraphQLException([
+      /// Creates an error, at [locations] if known.
       GraphQLExceptionError(
         message,
         locations: [GraphExceptionErrorLocation.fromSourceLocation(span.start)],
@@ -85,6 +91,7 @@ class GraphQLException implements Exception {
     ]);
   }
 
+  /// The `errors` of a GraphQL response, as JSON.
   Map<String, List<Map<String, dynamic>>> toJson() {
     return {'errors': errors.map((e) => e.toJson()).toList()};
   }
@@ -106,8 +113,10 @@ class GraphQLExceptionError {
   /// triggered an error.
   final List<GraphExceptionErrorLocation> locations;
 
+  /// Creates an error, at [locations] if known.
   GraphQLExceptionError(this.message, {this.locations = const []});
 
+  /// This error as JSON, as in the `errors` of a GraphQL response.
   Map<String, dynamic> toJson() {
     var out = <String, dynamic>{'message': message};
     if (locations.isNotEmpty == true) {
@@ -121,22 +130,29 @@ class GraphQLExceptionError {
 ///
 /// This is analogous to a [SourceLocation] from `package:source_span`.
 class GraphExceptionErrorLocation {
+  /// The line, counted from 0 as in `package:source_span`.
   final int line;
+
+  /// The column, counted from 0 as in `package:source_span`.
   final int column;
 
+  /// Creates a location from its [line] and [column].
   GraphExceptionErrorLocation(this.line, this.column);
 
+  /// The line and column of [location].
   factory GraphExceptionErrorLocation.fromSourceLocation(
     SourceLocation location,
   ) {
     return GraphExceptionErrorLocation(location.line, location.column);
   }
 
+  /// This location as JSON.
   Map<String, int> toJson() {
     return {'line': line, 'column': column};
   }
 }
 
+/// A function that returns the type of a [GraphQLDocumentation].
 typedef GraphDocumentationTypeProvider = GraphQLType Function();
 
 /// A metadata annotation used to provide documentation to `package:graphql_server`.
@@ -153,6 +169,7 @@ class GraphQLDocumentation {
   /// The name of an explicit type for the annotated field, rather than having it be assumed.
   final Symbol? typeName;
 
+  /// Documents the annotated element.
   const GraphQLDocumentation({
     this.description,
     this.deprecationReason,

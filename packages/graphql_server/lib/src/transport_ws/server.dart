@@ -36,6 +36,7 @@ abstract class TransportWSServer {
   Timer? _initTimer, _keepAlive;
   bool _initReceived = false, _acknowledged = false, _closed = false;
 
+  /// Starts serving [channel].
   TransportWSServer(
     this.channel, {
     required this.close,

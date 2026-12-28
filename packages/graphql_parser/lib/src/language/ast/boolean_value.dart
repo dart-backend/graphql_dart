@@ -8,6 +8,7 @@ class BooleanValueContext extends InputValueContext<bool> {
   /// The source token.
   final Token booleanToken;
 
+  /// Creates this node from its tokens and child nodes.
   BooleanValueContext(this.booleanToken) {
     assert(booleanToken.text == 'true' || booleanToken.text == 'false');
   }

@@ -35,6 +35,7 @@ abstract class GraphQLType<Value, Serialized> {
   @override
   String toString() => name!;
 
+  /// A list of this type; the same as [listOf].
   GraphQLListType<Value, Serialized> list() =>
       GraphQLListType<Value, Serialized>(this);
 }
@@ -48,8 +49,10 @@ GraphQLListType<Value, Serialized> listOf<Value, Serialized>(
 class GraphQLListType<Value, Serialized>
     extends GraphQLType<List<Value>, List<Serialized>>
     with _NonNullableMixin<List<Value>, List<Serialized>> {
+  /// The type this one wraps.
   final GraphQLType<Value, Serialized> ofType;
 
+  /// Creates a list type of [ofType] items.
   GraphQLListType(this.ofType);
 
   /// Whether a null item is allowed, and a list of [T] can hold it.
@@ -168,6 +171,7 @@ abstract mixin class _NonNullableMixin<Value, Serialized>
 /// A special [GraphQLType] that indicates that input values should both be non-null, and be valid when asserted against another type, named [ofType].
 class GraphQLNonNullableType<Value, Serialized>
     extends GraphQLType<Value, Serialized> {
+  /// The type this one wraps.
   final GraphQLType<Value, Serialized> ofType;
 
   GraphQLNonNullableType._(this.ofType);

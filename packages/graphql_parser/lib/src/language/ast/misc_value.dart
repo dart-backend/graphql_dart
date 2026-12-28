@@ -9,6 +9,7 @@ class NullValueContext extends InputValueContext {
   /// The source token.
   final Token nullToken;
 
+  /// Creates this node from its tokens and child nodes.
   NullValueContext(this.nullToken);
 
   // Use [nullToken] instead.
@@ -27,6 +28,7 @@ class EnumValueContext extends InputValueContext<String> {
   /// The source token.
   final Token nameToken;
 
+  /// Creates this node from its tokens and child nodes.
   EnumValueContext(this.nameToken);
 
   @override
@@ -44,6 +46,7 @@ class ObjectValueContext extends InputValueContext<Map<String?, dynamic>> {
   /// The fields in the object.
   final List<ObjectFieldContext> fields;
 
+  /// Creates this node from its tokens and child nodes.
   ObjectValueContext(this.lBraceToken, this.fields, this.rBraceToken);
 
   /// Use [lBraceToken] instead.
@@ -84,6 +87,7 @@ class ObjectFieldContext extends Node {
   /// The associated value.
   final InputValueContext value;
 
+  /// Creates this node from its tokens and child nodes.
   ObjectFieldContext(this.nameToken, this.colonToken, this.value);
 
   @override

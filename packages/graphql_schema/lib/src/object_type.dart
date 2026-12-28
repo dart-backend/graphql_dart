@@ -8,6 +8,8 @@ class GraphQLObjectType
   @override
   final String name;
 
+  /// Another name for this type, which a fragment's type condition can use for
+  /// it among the [possibleTypes] of an interface.
   final String? polymorphicName;
 
   /// An optional description of this type; useful for tools like GraphiQL.
@@ -34,6 +36,7 @@ class GraphQLObjectType
   List<GraphQLObjectType> get possibleTypes =>
       List<GraphQLObjectType>.unmodifiable(_possibleTypes);
 
+  /// Creates a type without fields; `objectType` is a shorthand that adds them.
   GraphQLObjectType(
     this.name,
     this.description, {
@@ -84,7 +87,7 @@ class GraphQLObjectType
     }
   }
 
-  /// Converts [this] into a [GraphQLInputObjectType] named [name].
+  /// Converts this type into a [GraphQLInputObjectType] named [name].
   ///
   /// A nullable field whose type cannot be an input, such as a union or
   /// interface, is left out. A non-null one throws an [UnsupportedError], as
@@ -365,18 +368,38 @@ Map<String, dynamic> _foldToStringDynamic(Map map) {
   );
 }
 
+/// The places in a query document where a directive can be used.
 enum DirectiveLocation {
+  /// On a query.
   query,
+
+  /// On a mutation.
   mutation,
+
+  /// On a subscription.
   subscription,
+
+  /// On a field.
   field,
+
+  /// On a fragment definition.
   fragmentDefinition,
+
+  /// On a fragment spread.
   fragmentSpread,
+
+  /// On an inline fragment.
   inlineFragment,
+
+  /// On a variable definition.
   variableDefinition,
 }
 
+/// A directive the schema declares, listed by introspection.
+///
+/// Its [inputFields] are the directive's arguments.
 class GraphQLDirectiveType extends GraphQLInputObjectType {
+  /// Creates a directive that can be used at [locations].
   GraphQLDirectiveType(
     super.name, {
     super.description,
@@ -384,10 +407,11 @@ class GraphQLDirectiveType extends GraphQLInputObjectType {
     super.inputFields,
   });
 
+  /// Where the directive can be used.
   final Set<DirectiveLocation> locations;
 }
 
-/// A special [GraphQLType] that specifies the shape of an object that can only be used as an input to a [GraphQLField].
+/// A special [GraphQLType] that specifies the shape of an object that can only be used as an input to a [GraphQLObjectField].
 ///
 /// GraphQL input object types are different from regular [GraphQLObjectType]s in that they do not support resolution,
 /// and are overall more limiter in utility, because their only purpose is to reduce the number of parameters to a given field,
@@ -406,6 +430,7 @@ class GraphQLInputObjectType
   /// A list of the fields that an input object of this type is expected to have.
   final List<GraphQLInputObjectField> inputFields = [];
 
+  /// Creates an input object type of [inputFields].
   GraphQLInputObjectType(
     this.name, {
     this.description,
@@ -424,6 +449,11 @@ class GraphQLInputObjectType
     var errors = <String>[];
 
     for (var field in inputFields) {
+      // An omitted field takes its default; an explicit null does not.
+      if (field.defaultValue != null && !input.containsKey(field.name)) {
+        out[field.name] = field.type.serialize(field.defaultValue);
+        continue;
+      }
       if (field.type is GraphQLNonNullableType) {
         if (!input.containsKey(field.name) || input[field.name] == null) {
           errors.add(
@@ -531,6 +561,7 @@ class GraphQLInputObjectField<Value, Serialized> {
   /// An optional default value for this field in an input object.
   final Value? defaultValue;
 
+  /// Creates a field; the `inputField` helper is a shorthand for this.
   GraphQLInputObjectField(
     this.name,
     this.type, {

@@ -5,17 +5,31 @@ import 'syntax_error.dart';
 import 'token.dart';
 import 'token_type.dart';
 
+/// A recursive descent parser of the [tokens] of a GraphQL document.
+///
+/// Call [parseDocument], then check [errors]. Each `parse` method reads one
+/// construct at the current position. It returns `null` if there is none, and
+/// also if it is malformed, which adds to [errors].
 class Parser {
   Token? _current;
   int _index = -1;
 
+  /// The tokens to parse, as returned by `scan`.
   final List<Token> tokens;
+
+  /// The syntax errors found so far; empty if parsing succeeded.
   final List<SyntaxError> errors = <SyntaxError>[];
 
+  /// Creates a parser of [tokens].
   Parser(this.tokens);
 
+  /// The last token consumed, or `null` if there is none.
   Token? get current => _current;
 
+  /// Consumes the next token if it is of [type], and its text is not in
+  /// [exclude].
+  ///
+  /// Returns whether it did.
   bool next(TokenType type, {Iterable<String> exclude = const []}) {
     var tok = peek();
     if (tok?.type == type && exclude.contains(tok?.span?.text) != true) {
@@ -26,6 +40,7 @@ class Parser {
     return false;
   }
 
+  /// Consumes the next token if it is the name [name]; returns whether it did.
   bool nextName(String name) {
     var tok = peek();
     if (tok?.type == TokenType.NAME && tok?.span?.text == name) {
@@ -35,6 +50,7 @@ class Parser {
     return false;
   }
 
+  /// The next token, without consuming it, or `null` at the end.
   Token? peek() {
     if (_index < tokens.length - 1) {
       return tokens[_index + 1];
@@ -43,8 +59,10 @@ class Parser {
     return null;
   }
 
+  /// Consumes and returns the next token if it is of [type].
   Token? maybe(TokenType type) => next(type) ? current : null;
 
+  /// Does nothing, as the lexer skips commas.
   @Deprecated('Commas are skipped by the lexer, so this does nothing.')
   void eatCommas() {
     while (next(TokenType.COMMA)) {
@@ -52,6 +70,9 @@ class Parser {
     }
   }
 
+  /// Parses the whole document.
+  ///
+  /// The result may be incomplete if [errors] is not empty.
   DocumentContext parseDocument() {
     var defs = <DefinitionContext>[];
     var def = parseDefinition();
@@ -70,9 +91,11 @@ class Parser {
     return DocumentContext()..definitions.addAll(defs);
   }
 
+  /// Parses an operation or a fragment definition, or returns `null`.
   DefinitionContext? parseDefinition() =>
       parseOperationDefinition() ?? parseFragmentDefinition();
 
+  /// Parses a query, mutation or subscription, or returns `null`.
   OperationDefinitionContext? parseOperationDefinition() {
     var selectionSet = parseSelectionSet();
     if (selectionSet != null) {
@@ -104,6 +127,7 @@ class Parser {
     }
   }
 
+  /// Parses a `fragment Name on Type { }` definition, or returns `null`.
   FragmentDefinitionContext? parseFragmentDefinition() {
     if (nextName('fragment') && current != null) {
       var FRAGMENT = current!;
@@ -165,6 +189,7 @@ class Parser {
     }
   }
 
+  /// Parses a fragment spread, such as `...Name`, or returns `null`.
   FragmentSpreadContext? parseFragmentSpread() {
     var previous = current;
     if (next(TokenType.ELLIPSIS) && current != null) {
@@ -184,6 +209,7 @@ class Parser {
     }
   }
 
+  /// Parses an inline fragment, such as `... on Type { }`, or returns `null`.
   InlineFragmentContext? parseInlineFragment() {
     if (next(TokenType.ELLIPSIS) && current != null) {
       var ELLIPSIS = current!;
@@ -226,6 +252,7 @@ class Parser {
     }
   }
 
+  /// Parses a selection set, in braces, or returns `null`.
   SelectionSetContext? parseSelectionSet() {
     if (next(TokenType.LBRACE) && current != null) {
       var LBRACE = current!;
@@ -254,6 +281,7 @@ class Parser {
     }
   }
 
+  /// Parses a field, fragment spread or inline fragment, or returns `null`.
   SelectionContext? parseSelection() {
     var field = parseField();
     if (field != null) return SelectionContext(field);
@@ -267,6 +295,7 @@ class Parser {
     }
   }
 
+  /// Parses a field, with its arguments and selections, or returns `null`.
   FieldContext? parseField() {
     var fieldName = parseFieldName();
     if (fieldName != null) {
@@ -281,6 +310,7 @@ class Parser {
     }
   }
 
+  /// Parses the name of a field, with its alias if any, or returns `null`.
   FieldNameContext? parseFieldName() {
     if (next(TokenType.NAME) && current != null) {
       var NAME1 = current!;
@@ -302,6 +332,7 @@ class Parser {
     }
   }
 
+  /// Parses the variable definitions of an operation, or returns `null`.
   VariableDefinitionsContext? parseVariableDefinitions() {
     if (next(TokenType.LPAREN) && current != null) {
       var LPAREN = current!;
@@ -327,6 +358,7 @@ class Parser {
     }
   }
 
+  /// Parses one definition, such as `$id: ID!`, or returns `null`.
   VariableDefinitionContext? parseVariableDefinition() {
     var variable = parseVariable();
     if (variable != null) {
@@ -354,6 +386,7 @@ class Parser {
     }
   }
 
+  /// Parses a type reference, such as `[Int!]!`, or returns `null`.
   TypeContext? parseType() {
     var name = parseTypeName();
     if (name != null) {
@@ -368,6 +401,7 @@ class Parser {
     }
   }
 
+  /// Parses a list type, such as `[Int]`, or returns `null`.
   ListTypeContext? parseListType() {
     if (next(TokenType.LBRACKET) && current != null) {
       var LBRACKET = current!;
@@ -388,6 +422,7 @@ class Parser {
     }
   }
 
+  /// Parses any directives; returns an empty list if there are none.
   List<DirectiveContext> parseDirectives() {
     var out = <DirectiveContext>[];
     var d = parseDirective();
@@ -399,6 +434,7 @@ class Parser {
     return out;
   }
 
+  /// Parses one directive, such as `@skip(if: true)`, or returns `null`.
   DirectiveContext? parseDirective() {
     if (next(TokenType.ARROBA) && current != null) {
       var ARROBA = current!;
@@ -462,6 +498,9 @@ class Parser {
     }
   }
 
+  /// Parses the arguments in parentheses.
+  ///
+  /// Returns an empty list if there are none, and `null` if they are malformed.
   List<ArgumentContext>? parseArguments() {
     if (next(TokenType.LPAREN) && current != null) {
       var LPAREN = current!;
@@ -484,6 +523,7 @@ class Parser {
     }
   }
 
+  /// Parses one argument, such as `id: 1`, or returns `null`.
   ArgumentContext? parseArgument() {
     if (next(TokenType.NAME) && current != null) {
       var NAME = current!;
@@ -509,6 +549,7 @@ class Parser {
     }
   }
 
+  /// Parses a variable reference, such as `$id`, or returns `null`.
   VariableContext? parseVariable() {
     if (next(TokenType.DOLLAR) && current != null) {
       var DOLLAR = current!;
@@ -528,6 +569,7 @@ class Parser {
     }
   }
 
+  /// Parses a default value, such as `= 1`, or returns `null`.
   DefaultValueContext? parseDefaultValue() {
     if (next(TokenType.EQUALS) && current != null) {
       var EQUALS = current!;
@@ -555,6 +597,7 @@ class Parser {
     _ => false,
   };
 
+  /// Parses the type name after `on`, or returns `null`.
   TypeConditionContext? parseTypeCondition() {
     var name = parseTypeName();
     if (name != null) {
@@ -564,6 +607,7 @@ class Parser {
     }
   }
 
+  /// Parses the name of a type, or returns `null`.
   TypeNameContext? parseTypeName() {
     if (next(TokenType.NAME)) {
       return TypeNameContext(current);
@@ -572,6 +616,7 @@ class Parser {
     }
   }
 
+  /// Parses a variable or a literal of any kind, or returns `null`.
   InputValueContext? parseInputValue() {
     return (parseVariable() ??
             parseNumberValue() ??
@@ -584,6 +629,7 @@ class Parser {
         as InputValueContext?;
   }
 
+  /// Parses a string or block string, or returns `null`.
   StringValueContext? parseStringValue() =>
       next(TokenType.STRING) && current != null
       ? StringValueContext(current!)
@@ -591,23 +637,28 @@ class Parser {
             ? StringValueContext(current!, isBlockString: true)
             : null);
 
+  /// Parses a number, or returns `null`.
   NumberValueContext? parseNumberValue() =>
       next(TokenType.NUMBER) && current != null
       ? NumberValueContext(current!)
       : null;
 
+  /// Parses `true` or `false`, or returns `null`.
   BooleanValueContext? parseBooleanValue() =>
       (nextName('true') || nextName('false') && current != null)
       ? BooleanValueContext(current!)
       : null;
 
+  /// Parses an enum value, which is any name, or returns `null`.
   EnumValueContext? parseEnumValue() => next(TokenType.NAME) && current != null
       ? EnumValueContext(current!)
       : null;
 
+  /// Parses a `null` literal, or returns `null`.
   NullValueContext? parseNullValue() =>
       nextName('null') && current != null ? NullValueContext(current!) : null;
 
+  /// Parses a list, such as `[1, 2]`, or returns `null`.
   ListValueContext? parseListValue() {
     if (next(TokenType.LBRACKET) && current != null) {
       var LBRACKET = current!;
@@ -632,6 +683,7 @@ class Parser {
     }
   }
 
+  /// Parses an input object, such as `{x: 1}`, or returns `null`.
   ObjectValueContext? parseObjectValue() {
     if (next(TokenType.LBRACE) && current != null) {
       var LBRACE = current!;
@@ -656,6 +708,7 @@ class Parser {
     }
   }
 
+  /// Parses one field of an input object, such as `x: 1`, or returns `null`.
   ObjectFieldContext? parseObjectField() {
     if (next(TokenType.NAME) && current != null) {
       var NAME = current!;

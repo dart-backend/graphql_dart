@@ -13,6 +13,7 @@ class ListTypeContext extends Node {
   /// The inner type.
   final TypeContext innerType;
 
+  /// Creates this node from its tokens and child nodes.
   ListTypeContext(this.lBracketToken, this.innerType, this.rBracketToken);
 
   @override

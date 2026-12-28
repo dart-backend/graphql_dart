@@ -7,8 +7,11 @@ import 'package:source_span/source_span.dart';
 class FragmentSpreadContext extends Node with Directives {
   /// The source tokens.
   final Token ellipsisToken;
+
+  /// The name of the fragment to spread.
   final Token nameToken;
 
+  /// Creates this node from its tokens and child nodes.
   FragmentSpreadContext(this.ellipsisToken, this.nameToken);
 
   /// The [String] value of the [nameToken].

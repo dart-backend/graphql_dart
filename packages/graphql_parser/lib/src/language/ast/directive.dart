@@ -19,6 +19,7 @@ class DirectiveContext extends Node {
   /// The (optional) value being passed with the directive.
   final InputValueContext? value;
 
+  /// Creates this node from its tokens and child nodes.
   DirectiveContext(
     this.arrobaToken,
     this.nameToken,

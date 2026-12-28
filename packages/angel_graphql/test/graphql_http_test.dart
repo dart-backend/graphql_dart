@@ -13,8 +13,10 @@ void main() {
   late AngelHttp http;
   late Uri uri;
   late HttpClient client;
+  late int added;
 
   setUp(() async {
+    added = 0;
     var graphQL = GraphQL(
       graphQLSchema(
         queryType: objectType(
@@ -31,7 +33,14 @@ void main() {
         mutationType: objectType(
           'Mutation',
           fields: [
-            field('add', graphQLString, resolve: (_, _) => 'added'),
+            field(
+              'add',
+              graphQLString,
+              resolve: (_, _) {
+                added++;
+                return 'added';
+              },
+            ),
             field(
               'upload',
               graphQLString,
@@ -117,6 +126,38 @@ void main() {
     );
     expect(await send(request), {
       'data': {'hello': 'Hello, GET!'},
+    });
+  });
+
+  test('GET does not run a mutation', () async {
+    Future<HttpClientResponse> get(Map<String, String> parameters) async {
+      var request = await client.getUrl(
+        uri.replace(queryParameters: parameters),
+      );
+      return request.close();
+    }
+
+    for (var parameters in [
+      {'query': 'mutation { add }'},
+      {'query': document, 'operationName': 'add'},
+    ]) {
+      var response = await get(parameters);
+      var body = await response.transform(utf8.decoder).join();
+      expect(response.statusCode, 405);
+      expect(response.headers.value('allow'), 'POST');
+      expect(json.decode(body), {
+        'errors': [
+          containsPair('message', 'A mutation must be sent as a POST request.'),
+        ],
+      });
+    }
+    expect(added, 0);
+
+    // The query of a document that also has a mutation still runs.
+    var response = await get({'query': document, 'operationName': 'todos'});
+    expect(response.statusCode, 200);
+    expect(json.decode(await response.transform(utf8.decoder).join()), {
+      'data': {'hello': 'Hello, world!'},
     });
   });
 

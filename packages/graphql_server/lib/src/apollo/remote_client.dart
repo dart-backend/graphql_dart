@@ -5,11 +5,14 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'transport.dart';
 
+/// A client connected to a `Server`, as a channel of [OperationMessage]s.
 class RemoteClient extends StreamChannelMixin<OperationMessage> {
+  /// The JSON objects of the connection.
   final StreamChannel<Map> channel;
   final StreamChannelController<OperationMessage> _ctrl =
       StreamChannelController();
 
+  /// Creates a client of a [channel] of decoded JSON objects.
   RemoteClient.withoutJson(this.channel) {
     // A message sent after the connection has closed is dropped.
     _ctrl.local.stream.listen((m) => _addTo(channel.sink, m.toJson()));
@@ -31,6 +34,7 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
     );
   }
 
+  /// Creates a client of a [channel] of JSON text, such as a WebSocket's.
   RemoteClient(StreamChannel<String> channel)
     : this.withoutJson(_jsonChannel(channel));
 
@@ -72,6 +76,7 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
   @override
   Stream<OperationMessage> get stream => _ctrl.foreign.stream;
 
+  /// Closes the connection.
   void close() {
     channel.sink.close();
     _ctrl.local.sink.close();

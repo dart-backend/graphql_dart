@@ -5,8 +5,15 @@ import 'package:graphql_schema2/graphql_schema2.dart';
 import 'remote_client.dart';
 import 'transport.dart';
 
+/// The server side of one connection of Apollo's older
+/// `subscriptions-transport-ws` protocol.
+///
+/// Extend it, and implement [onConnect] and [onOperation].
 abstract class Server {
+  /// The client of the connection.
   final RemoteClient client;
+
+  /// How often to send a keep-alive message once connected, if at all.
   final Duration? keepAliveInterval;
   final Completer _done = Completer();
   StreamSubscription<OperationMessage>? _sub;
@@ -20,6 +27,7 @@ abstract class Server {
   /// Completes when the connection has ended, also when it failed.
   Future get done => _done.future;
 
+  /// Starts serving [client].
   Server(this.client, {this.keepAliveInterval}) {
     _sub = client.stream.listen(
       (msg) async {
@@ -235,8 +243,12 @@ abstract class Server {
     );
   }
 
+  /// Decides whether to accept the connection, given the payload of its
+  /// `connection_init`, such as credentials.
   FutureOr<bool> onConnect(RemoteClient client, [Map? connectionParams]);
 
+  /// Runs an operation. The data of the result may be a [Stream], for a
+  /// subscription.
   FutureOr<GraphQLResult> onOperation(
     String? id,
     String query, [

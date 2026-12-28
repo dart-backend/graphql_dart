@@ -13,6 +13,7 @@ class GraphQLUnionType
   /// A list of all types that conform to this union.
   final List<GraphQLObjectType> possibleTypes = [];
 
+  /// Creates a union of [possibleTypes], which must be object types.
   GraphQLUnionType(
     this.name,
     Iterable<GraphQLType<Map<String, dynamic>, Map<String, dynamic>>>

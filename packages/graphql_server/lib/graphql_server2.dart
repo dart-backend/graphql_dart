@@ -17,7 +17,10 @@ Map<String, dynamic> foldToStringDynamic(Map? map) {
   );
 }
 
+/// A variable with a `@jsonpath` directive, whose value is read from the result
+/// of an earlier field of the same operation.
 class JsonPathArgument {
+  /// Creates an argument; throws if [path] is not like `$.field.name`.
   JsonPathArgument(
     this.path,
     this.definition,
@@ -31,13 +34,23 @@ class JsonPathArgument {
     _spl.removeAt(0);
   }
 
+  /// The path to read, such as `$.create.id`.
   final String path;
+
+  /// The operation's variables, which [complete] updates.
   final Map<String, dynamic> variableValues;
   final List<String> _spl;
+
+  /// The value used when the path leads to `null`.
   final dynamic defaultValue;
+
+  /// The parts of [path], without the leading `$`.
   Iterable<String> get splitted => _spl;
+
+  /// The definition of the variable.
   final VariableDefinitionContext definition;
 
+  /// Sets the variable to [value], or to [defaultValue] if it is `null`.
   void complete(dynamic value) {
     variableValues[definition.variable.name] = value ?? defaultValue;
   }
@@ -55,6 +68,14 @@ class GraphQL {
 
   GraphQLSchema _schema;
 
+  /// The declared type of each variable, by the map of their values that
+  /// [coerceVariableValues] returned.
+  static final _variableTypes = Expando<Map<String, TypeContext>>();
+
+  /// Creates a server of [schema].
+  ///
+  /// It answers introspection queries unless [introspect] is `false`. Give
+  /// [customTypes] for types the schema does not refer to.
   GraphQL(
     GraphQLSchema schema, {
     bool introspect = true,
@@ -90,6 +111,9 @@ class GraphQL {
     }
   }
 
+  /// The type that [ctx] refers to; throws an [ArgumentError] if it is unknown.
+  ///
+  /// Whether [ctx] itself is non-null is left out; its list items' is not.
   GraphQLType convertType(
     TypeContext ctx, {
     bool usePolymorphicName = false,
@@ -98,8 +122,10 @@ class GraphQL {
     var listType = ctx.listType;
     var typeName = ctx.typeName;
     if (listType != null) {
-      var convert = convertType(listType.innerType);
-      return GraphQLListType(convert);
+      var innerType = convertType(listType.innerType);
+      return GraphQLListType(
+        listType.innerType.isNullable ? innerType : innerType.nonNullable(),
+      );
     } else if (typeName != null) {
       final name = typeName.name;
 
@@ -144,6 +170,15 @@ class GraphQL {
     }
   }
 
+  /// Parses and executes the request [text].
+  ///
+  /// Completes with the data of a query or mutation, or with a [Stream] of
+  /// results for a subscription. [operationName] is needed if [text] has
+  /// several operations. Resolvers find [globalVariables] among their
+  /// arguments, and [initialValue] is the parent of the root fields.
+  ///
+  /// Errors are thrown as a [GraphQLException], or a [SyntaxError] if [text]
+  /// has an invalid token.
   Future parseAndExecute(
     String text, {
     String? operationName,
@@ -181,6 +216,7 @@ class GraphQL {
     );
   }
 
+  /// Executes an operation of a parsed [document]; see [parseAndExecute].
   Future executeRequest(
     GraphQLSchema schema,
     DocumentContext document, {
@@ -225,6 +261,7 @@ class GraphQL {
     }
   }
 
+  /// The operation to run: [operationName], or the only one of [document].
   OperationDefinitionContext getOperation(
     DocumentContext document,
     String? operationName,
@@ -251,6 +288,8 @@ class GraphQL {
     }
   }
 
+  /// Validates [variableValues] against the variables [operation] defines, and
+  /// converts them to Dart values.
   Map<String, dynamic> coerceVariableValues(
     GraphQLSchema schema,
     OperationDefinitionContext operation,
@@ -268,7 +307,9 @@ class GraphQL {
       //if (variableName == null) {
       //  continue;
       //}
-      var value = variableValues[variableName];
+      var value =
+          variableValues[variableName] ??
+          defaultValue?.value.computeValue(variableValues);
       dynamic toSet;
 
       final jp = getDirectiveValue(
@@ -279,38 +320,14 @@ class GraphQL {
       );
 
       if (value == null) {
-        if (defaultValue != null) {
-          toSet = defaultValue.value.computeValue(variableValues);
-        } else if (!variableType.isNullable && jp == null) {
+        if (!variableType.isNullable && jp == null) {
           throw GraphQLException.fromSourceSpan(
             'Missing required variable "$variableName".',
             variableDefinition.span,
           );
         }
       } else {
-        var type = convertType(variableType);
-        var validation = type.validate(variableName, value);
-
-        if (!validation.successful) {
-          throw GraphQLException(
-            validation.errors
-                .map(
-                  (e) => GraphQLExceptionError(
-                    e,
-                    locations: [
-                      GraphExceptionErrorLocation.fromSourceLocation(
-                        variableDefinition.span.start,
-                      ),
-                    ],
-                  ),
-                )
-                .toList(),
-          );
-        } else {
-          // Deserialize the validated value, which carries coercions such as
-          // Int to Float, rather than the raw input.
-          toSet = type.deserialize(validation.value);
-        }
+        toSet = _coerceVariable(variableDefinition, value);
       }
 
       if (jp != null) {
@@ -320,8 +337,81 @@ class GraphQL {
       coercedValues[variableName] = toSet;
     }
 
+    _variableTypes[coercedValues] = {
+      for (var definition in variableDefinitions)
+        definition.variable.name: definition.type,
+    };
     return coercedValues;
   }
+
+  /// Validates [value], which is not `null`, against the type of [definition],
+  /// and converts it to a Dart value.
+  dynamic _coerceVariable(VariableDefinitionContext definition, Object value) {
+    var type = convertType(definition.type);
+    var validation = type.validate(definition.variable.name, value);
+    if (!validation.successful) {
+      throw _errorsAt(
+        validation.errors,
+        GraphExceptionErrorLocation.fromSourceLocation(definition.span.start),
+      );
+    }
+    // Deserialize the validated value, which carries coercions such as Int to
+    // Float, rather than the raw input.
+    return type.deserialize(validation.value);
+  }
+
+  GraphQLException _errorsAt(
+    List<String> messages,
+    GraphExceptionErrorLocation location,
+  ) => GraphQLException([
+    for (var message in messages)
+      GraphQLExceptionError(message, locations: [location]),
+  ]);
+
+  /// Whether a variable declared as [declared] can be the value of an argument
+  /// of [type].
+  ///
+  /// Nullness is left to [_hasForbiddenNull], which looks at the value. `ID`
+  /// and `String` stand for each other, as their values are the same.
+  bool _variableFits(TypeContext declared, GraphQLType type) {
+    if (type is GraphQLNonNullableType) type = type.ofType;
+    var listType = declared.listType;
+    if (listType != null) {
+      return type is GraphQLListType &&
+          _variableFits(listType.innerType, type.ofType);
+    }
+    var name = declared.typeName?.name;
+    return switch (type.name) {
+      'String' || 'ID' => name == 'String' || name == 'ID',
+      // convertType takes both names for a Date.
+      'Date' => name == 'Date' || name == 'DateTime',
+      var expected => expected != null && name == expected,
+    };
+  }
+
+  /// Whether [value] is, or has an item that is, `null` where [type] does not
+  /// allow it.
+  bool _hasForbiddenNull(GraphQLType type, Object? value) {
+    if (value == null) return type is GraphQLNonNullableType;
+    if (type is GraphQLNonNullableType) type = type.ofType;
+    return type is GraphQLListType &&
+        value is Iterable &&
+        value.any(
+          (item) => _hasForbiddenNull((type as GraphQLListType).ofType, item),
+        );
+  }
+
+  /// Whether [type], or that of its items, restricts a built-in type whose name
+  /// it has, as `graphQLPositiveInt` does `Int`.
+  bool _isRestricted(GraphQLType type) => switch (type) {
+    GraphQLNonNullableType(:var ofType) => _isRestricted(ofType),
+    GraphQLListType(:var ofType) => _isRestricted(ofType),
+    GraphQLType(name: 'Int') => type != graphQLInt,
+    GraphQLType(name: 'Float') => type != graphQLFloat,
+    GraphQLType(name: 'String') => type != graphQLString,
+    GraphQLType(name: 'ID') => type != graphQLId,
+    _ => false,
+  };
 
   /// The `@jsonpath` variables in [map], each as its path followed by the
   /// [JsonPathArgument] to complete. They are only ever top-level variable
@@ -331,6 +421,7 @@ class GraphQL {
       if (val is JsonPathArgument) [...val.splitted, val],
   ];
 
+  /// Executes a query and returns its data.
   Future<Map<String, dynamic>> executeQuery(
     DocumentContext document,
     OperationDefinitionContext query,
@@ -353,6 +444,7 @@ class GraphQL {
     );
   }
 
+  /// Executes a mutation, its fields one after the other, and returns its data.
   Future<Map<String?, dynamic>> executeMutation(
     DocumentContext document,
     OperationDefinitionContext mutation,
@@ -381,6 +473,7 @@ class GraphQL {
     );
   }
 
+  /// Starts a subscription and returns the stream of its results.
   Future<Stream<Map<String, dynamic>>> subscribe(
     DocumentContext document,
     OperationDefinitionContext subscription,
@@ -407,6 +500,7 @@ class GraphQL {
     );
   }
 
+  /// The stream of events of the only root field of [subscription].
   Future<Stream> createSourceEventStream(
     DocumentContext document,
     OperationDefinitionContext subscription,
@@ -452,6 +546,7 @@ class GraphQL {
     );
   }
 
+  /// Maps each event of [sourceStream] to an execution result.
   Stream<Map<String, dynamic>> mapSourceToResponseEvent(
     Stream sourceStream,
     OperationDefinitionContext subscription,
@@ -476,6 +571,9 @@ class GraphQL {
     );
   }
 
+  /// Executes [subscription] on one event, given as [initialValue].
+  ///
+  /// Returns its `data`, and its `errors` if it failed.
   Future<Map<String, dynamic>> executeSubscriptionEvent(
     DocumentContext document,
     OperationDefinitionContext subscription,
@@ -508,6 +606,8 @@ class GraphQL {
     }
   }
 
+  /// Calls the resolver of a subscription field; a result that is not a
+  /// [Stream] becomes a stream of that one event.
   Future<Stream> resolveFieldEventStream(
     GraphQLObjectType subscriptionType,
     rootValue,
@@ -531,6 +631,8 @@ class GraphQL {
     }
   }
 
+  /// Resolves the fields [selectionSet] selects on [objectValue], one after the
+  /// other. Fields that [objectType] does not define are left out.
   Future<Map<String, dynamic>> executeSelectionSet(
     DocumentContext document,
     SelectionSetContext selectionSet,
@@ -571,52 +673,51 @@ class GraphQL {
         }
       }
 
-      final fields = groupedFieldSet[responseKey] ?? [];
+      // Fields of one response key are merged: resolved once, with all their
+      // selection sets, so a repeated mutation does not run twice.
+      final fields = groupedFieldSet[responseKey]!;
+      final fieldNameContext = fields.first.field?.fieldName;
+      final fieldName = fieldNameContext?.alias?.name ?? fieldNameContext?.name;
+      dynamic value;
 
-      for (var field in fields) {
-        var fieldName =
-            field.field?.fieldName.alias?.name ?? field.field?.fieldName.name;
-        FutureOr futureResponseValue;
+      if (fieldName == '__typename') {
+        value = objectType.name;
+      } else {
+        final fieldType = objectType.fields
+            .firstWhereOrNull((f) => f.name == fieldName)
+            ?.type;
 
-        if (fieldName == '__typename') {
-          futureResponseValue = objectType.name;
-        } else {
-          final fieldType = objectType.fields
-              .firstWhereOrNull((f) => f.name == fieldName)
-              ?.type;
-
-          if (fieldType == null) {
-            continue;
-          }
-
-          futureResponseValue = executeField(
-            document,
-            fieldName,
-            objectType,
-            objectValue,
-            fields,
-            fieldType,
-            Map<String, dynamic>.from(globalVariables)..addAll(variableValues),
-            globalVariables,
-            lazy: nextLazy.toList(),
-          );
+        if (fieldType == null) {
+          continue;
         }
 
-        final val = resultMap[responseKey] = await futureResponseValue;
-
-        for (final lz in doneLazy) {
-          if (lz.first as String == responseKey) {
-            (lz.last as JsonPathArgument).complete(val);
-          }
-        }
+        value = await executeField(
+          document,
+          fieldName,
+          objectType,
+          objectValue,
+          fields,
+          fieldType,
+          variableValues,
+          globalVariables,
+          lazy: nextLazy,
+        );
       }
 
-      //final map = resultMap[responseKey];
+      resultMap[responseKey] = value;
+
+      for (final lz in doneLazy) {
+        final argument = lz.last as JsonPathArgument;
+        argument.complete(
+          value == null ? null : _coerceVariable(argument.definition, value),
+        );
+      }
     }
 
     return resultMap;
   }
 
+  /// Resolves one field, given all its selections, and completes its value.
   Future executeField(
     DocumentContext document,
     String? fieldName,
@@ -652,6 +753,7 @@ class GraphQL {
     );
   }
 
+  /// Validates the arguments of [field] and converts them to Dart values.
   Map<String, dynamic> coerceArgumentValues(
     GraphQLObjectType objectType,
     SelectionContext field,
@@ -678,16 +780,49 @@ class GraphQL {
         (a) => a.name == argumentName,
       );
 
+      final value = argumentValue?.value;
+      if (value is VariableContext) {
+        final declared = _variableTypes[variableValues]?[value.name];
+        if (declared != null && !_variableFits(declared, argumentType)) {
+          throw GraphQLException.fromSourceSpan(
+            'Variable "\$${value.name}" of type "${declared.span.text}" cannot '
+            'be used for argument "$argumentName" of type "$argumentType".',
+            value.span,
+          );
+        }
+      }
+
       // A variable's value was already validated and coerced by
       // coerceVariableValues, so it is used as is instead of being coerced
       // again (which fails for enums, whose coerced values are Dart values).
-      final value = argumentValue?.value;
       if (value is VariableContext &&
           variableValues.containsKey(value.name) &&
           variableValues[value.name] is! JsonPathArgument) {
         final variableValue = variableValues[value.name];
 
         if (variableValue != null) {
+          if (_hasForbiddenNull(argumentType, variableValue)) {
+            throw GraphQLException.fromSourceSpan(
+              'Argument "$argumentName" of field "$fieldName" cannot have a '
+              'null item.',
+              value.span,
+            );
+          }
+          // The variable was only validated as the built-in type.
+          if (_isRestricted(argumentType)) {
+            final validation = argumentType.validate(
+              argumentName,
+              variableValue,
+            );
+            if (!validation.successful) {
+              throw _errorsAt(
+                validation.errors,
+                GraphExceptionErrorLocation.fromSourceLocation(
+                  value.span.start,
+                ),
+              );
+            }
+          }
           coercedValues[argumentName] = variableValue;
           continue;
         } else if (argumentType is GraphQLNonNullableType) {
@@ -715,6 +850,12 @@ class GraphQL {
         final inputValue = argumentValue.value.computeValue(
           variableValues as Map<String, dynamic>,
         );
+
+        // An explicit null is a value of any nullable type.
+        if (inputValue == null && argumentType is! GraphQLNonNullableType) {
+          coercedValues[argumentName] = null;
+          continue;
+        }
 
         try {
           final validation = argumentType.validate(argumentName, inputValue);
@@ -769,6 +910,10 @@ class GraphQL {
     return coercedValues;
   }
 
+  /// The value of a field of [objectValue].
+  ///
+  /// It is read by name from a [Map]; otherwise the field's resolver is called,
+  /// or [defaultFieldResolver] if it has none.
   Future<T?> resolveFieldValue<T>(
     GraphQLObjectType objectType,
     T objectValue,
@@ -800,6 +945,8 @@ class GraphQL {
     }
   }
 
+  /// Converts [result], the value of a field, to its output form of
+  /// [fieldType].
   Future completeValue(
     DocumentContext document,
     String? fieldName,
@@ -820,6 +967,7 @@ class GraphQL {
         result,
         variableValues,
         globalVariables,
+        lazy: lazy,
       );
 
       if (completedResult == null) {
@@ -843,10 +991,11 @@ class GraphQL {
       }
 
       var innerType = fieldType.ofType;
-      var futureOut = [];
 
-      for (var resultItem in result) {
-        futureOut.add(
+      // Future.wait also handles the errors after the first, which would
+      // otherwise be uncaught, and could end the program.
+      return await Future.wait([
+        for (var resultItem in result)
           completeValue(
             document,
             '(item in "$fieldName")',
@@ -856,15 +1005,7 @@ class GraphQL {
             variableValues,
             globalVariables,
           ),
-        );
-      }
-
-      var out = [];
-      for (var f in futureOut) {
-        out.add(await f);
-      }
-
-      return out;
+      ]);
     }
 
     if (fieldType is GraphQLScalarType) {
@@ -921,6 +1062,7 @@ class GraphQL {
     throw UnsupportedError('Unsupported type: $fieldType');
   }
 
+  /// The object type of [result], among those of the interface or union [type].
   GraphQLObjectType resolveAbstractType(
     String? fieldName,
     GraphQLType type,
@@ -976,6 +1118,7 @@ class GraphQL {
     throw GraphQLException(errors);
   }
 
+  /// Merges the selection sets of [fields], which share a response key.
   SelectionSetContext mergeSelectionSets(List<SelectionContext> fields) {
     var selections = <SelectionContext>[];
 
@@ -990,6 +1133,8 @@ class GraphQL {
     return SelectionSetContext.merged(selections);
   }
 
+  /// Groups the fields selected on [objectType] by response key, following
+  /// fragments, `@skip` and `@include`.
   Map<String?, List<SelectionContext>> collectFields(
     DocumentContext document,
     GraphQLObjectType? objectType,
@@ -1045,6 +1190,7 @@ class GraphQL {
           objectType,
           fragmentSelectionSet,
           variableValues,
+          visitedFragments: visitedFragments,
         );
 
         for (var responseKey in fragmentGroupFieldSet.keys) {
@@ -1072,6 +1218,7 @@ class GraphQL {
           objectType,
           fragmentSelectionSet,
           variableValues,
+          visitedFragments: visitedFragments,
         );
 
         for (var responseKey in fragmentGroupFieldSet.keys) {
@@ -1088,6 +1235,8 @@ class GraphQL {
     return groupedFields;
   }
 
+  /// The value of argument [argumentName] of directive [name] on [holder], or
+  /// `null` if either is missing.
   dynamic getDirectiveValue(
     String name,
     String argumentName,
@@ -1126,6 +1275,7 @@ class GraphQL {
     return vv.computeValue(variableValues as Map<String, dynamic>);
   }
 
+  /// Whether a fragment on [fragmentType] applies to [objectType].
   bool doesFragmentTypeApply(
     GraphQLObjectType? objectType,
     TypeConditionContext fragmentType, {

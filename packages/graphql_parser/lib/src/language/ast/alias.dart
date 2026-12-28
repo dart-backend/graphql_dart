@@ -3,11 +3,12 @@ import 'package:source_span/source_span.dart';
 import '../token.dart';
 import 'node.dart';
 
-/// An alternate name for a field within a [SelectionSet].
+/// An alternate name for a field within a `SelectionSetContext`.
 class AliasContext extends Node {
   /// The source tokens.
   final Token nameToken1, colonToken, nameToken2;
 
+  /// Creates this node from its tokens and child nodes.
   AliasContext(this.nameToken1, this.colonToken, this.nameToken2);
 
   // Use [nameToken1] instead.

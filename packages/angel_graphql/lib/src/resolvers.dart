@@ -18,7 +18,7 @@ Map<String, dynamic>? _getQuery(Map<String, dynamic> arguments) {
 /// A GraphQL resolver that `index`es an Angel service.
 ///
 /// The arguments passed to the resolver will be forwarded to the service, and the
-/// service will receive [Providers.graphql].
+/// service will receive [Providers.graphQL].
 GraphQLFieldResolver<List<Value>, Serialized>
 resolveViaServiceIndex<Value, Serialized>(Service<dynamic, Value> service) {
   return (_, arguments) async {
@@ -33,7 +33,7 @@ resolveViaServiceIndex<Value, Serialized>(Service<dynamic, Value> service) {
 /// A GraphQL resolver that calls `findOne` on an Angel service.
 ///
 /// The arguments passed to the resolver will be forwarded to the service, and the
-/// service will receive [Providers.graphql].
+/// service will receive [Providers.graphQL].
 GraphQLFieldResolver<Value, Serialized>
 resolveViaServiceFindOne<Value, Serialized>(Service<dynamic, Value> service) {
   return (_, arguments) async {
@@ -50,16 +50,16 @@ resolveViaServiceFindOne<Value, Serialized>(Service<dynamic, Value> service) {
 /// * `id`: a [graphQLId] or [graphQLString]
 ///
 /// The arguments passed to the resolver will be forwarded to the service, and the
-/// service will receive [Providers.graphql].
+/// service will receive [Providers.graphQL].
 GraphQLFieldResolver<Value, Serialized> resolveViaServiceRead<
   Value,
   Serialized
 >(Service<dynamic, Value> service, {String idField = 'id'}) {
   return (_, arguments) async {
     var requestInfo = _fetchRequestInfo(arguments);
+    var id = arguments.remove(idField);
     var params = {'query': _getQuery(arguments), 'provider': Providers.graphQL}
       ..addAll(requestInfo);
-    var id = arguments.remove(idField);
     return await service.read(id, params);
   };
 }
@@ -70,7 +70,7 @@ GraphQLFieldResolver<Value, Serialized> resolveViaServiceRead<
 /// * `data`: a [GraphQLObjectType] corresponding to the format of `data` to be passed to `create`
 ///
 /// The arguments passed to the resolver will be forwarded to the service, and the
-/// service will receive [Providers.graphql].
+/// service will receive [Providers.graphQL].
 GraphQLFieldResolver<Value?, Serialized>
 resolveViaServiceCreate<Value, Serialized>(Service<dynamic, Value?> service) {
   return (_, arguments) async {
@@ -88,16 +88,16 @@ resolveViaServiceCreate<Value, Serialized>(Service<dynamic, Value?> service) {
 /// * `data`: a [GraphQLObjectType] corresponding to the format of `data` to be passed to `modify`
 ///
 /// The arguments passed to the resolver will be forwarded to the service, and the
-/// service will receive [Providers.graphql].
+/// service will receive [Providers.graphQL].
 GraphQLFieldResolver<Value?, Serialized> resolveViaServiceModify<
   Value,
   Serialized
 >(Service<dynamic, Value?> service, {String idField = 'id'}) {
   return (_, arguments) async {
     var requestInfo = _fetchRequestInfo(arguments);
+    var id = arguments.remove(idField);
     var params = {'query': _getQuery(arguments), 'provider': Providers.graphQL}
       ..addAll(requestInfo);
-    var id = arguments.remove(idField);
     return await service.modify(id, arguments['data'] as Value?, params);
   };
 }
@@ -109,7 +109,7 @@ GraphQLFieldResolver<Value?, Serialized> resolveViaServiceModify<
 /// * `data`: a [GraphQLObjectType] corresponding to the format of `data` to be passed to `update`
 ///
 /// The arguments passed to the resolver will be forwarded to the service, and the
-/// service will receive [Providers.graphql].
+/// service will receive [Providers.graphQL].
 ///
 /// Keep in mind that `update` **overwrites** existing contents.
 /// To avoid this, use [resolveViaServiceModify] instead.
@@ -119,9 +119,9 @@ GraphQLFieldResolver<Value?, Serialized> resolveViaServiceUpdate<
 >(Service<dynamic, Value?> service, {String idField = 'id'}) {
   return (_, arguments) async {
     var requestInfo = _fetchRequestInfo(arguments);
+    var id = arguments.remove(idField);
     var params = {'query': _getQuery(arguments), 'provider': Providers.graphQL}
       ..addAll(requestInfo);
-    var id = arguments.remove(idField);
     return await service.update(id, arguments['data'] as Value?, params);
   };
 }
@@ -132,16 +132,16 @@ GraphQLFieldResolver<Value?, Serialized> resolveViaServiceUpdate<
 /// * `id`: a [graphQLId] or [graphQLString]
 ///
 /// The arguments passed to the resolver will be forwarded to the service, and the
-/// service will receive [Providers.graphql].
+/// service will receive [Providers.graphQL].
 GraphQLFieldResolver<Value, Serialized> resolveViaServiceRemove<
   Value,
   Serialized
 >(Service<dynamic, Value> service, {String idField = 'id'}) {
   return (_, arguments) async {
     var requestInfo = _fetchRequestInfo(arguments);
+    var id = arguments.remove(idField);
     var params = {'query': _getQuery(arguments), 'provider': Providers.graphQL}
       ..addAll(requestInfo);
-    var id = arguments.remove(idField);
     return await service.remove(id, params);
   };
 }

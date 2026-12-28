@@ -5,16 +5,32 @@
 ### New in 9.1.0
 
 * Requires Dart 3.14 or later.
+* The whole public API is documented.
+
+### Fixes in 9.1.0
+
+* **Security:** A request can no longer read `globalVariables` as variables, such as `$__requestctx`. Resolvers still find them among their arguments.
+* **Variables:** A variable of another type than its argument is rejected, such as an `Int` for a `String`, or an `Int` for a `Float`. `ID` and `String` stay interchangeable.
+* **Variables:** Limits such as those of `graphQLPositiveInt` also apply to variables.
+* **Variables:** Default values and values read by `@jsonpath` are validated and converted, as given ones are.
+* **Execution:** A field selected more than once, as in `{ me { id } me { name } }`, is resolved once, where its resolver ran once per selection, repeating mutations.
+* **Lists:** Several invalid items in a list are one failed request, where the errors after the first were uncaught, and could end the server.
+* **Fragments:** Fragments that spread each other no longer overflow the stack.
+* **Arguments:** A literal `null` is accepted for a nullable argument.
+* **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.
+* **`@jsonpath`:** A path can go through a non-null object field.
+* **Introspection:** Default values are GraphQL literals, such as `"text"` with its quotes, which clients can parse.
+* **Introspection:** `__type` is `null` for an unknown name, instead of an error.
 
 ## 9.0.0
 
 ### Breaking changes in 9.0.0
 
-* **Breaking:** The `package:graphql_server2/mirrors.dart` library is removed, so the package no longer uses `dart:mirrors`. `convertDartType`, `convertDartClass`, `objectTypeFromClassMirror`, `enumTypeFromClassMirror`, `fieldFromGetter` and `mirrorsFieldResolver` are gone. Generate types with `graphql_generator2` or define them with the `graphql_schema2` helpers, and return `Map`s from resolvers or give fields their own `resolve` callbacks.
-* **Breaking:** A field that has no resolver, on a parent value that is not a `Map`, such as a model object, is reported as an error naming the field, instead of resolving to `null`. Pass a `defaultFieldResolver` to resolve such fields.
-* **Breaking:** No longer depends on `angel3_serialize`, `meta` or `tuple`. Add them to your own `pubspec.yaml` if you used them through this package.
+* **Breaking:** `package:graphql_server2/mirrors.dart` is removed, with `convertDartType`, `mirrorsFieldResolver` and the other `dart:mirrors` helpers. Use `graphql_generator2` or the `graphql_schema2` helpers.
+* **Breaking:** A field without a resolver, on a parent that is not a `Map`, is an error instead of `null`. Pass a `defaultFieldResolver` to resolve such fields.
+* **Breaking:** No longer depends on `angel3_serialize`, `meta` or `tuple`.
 
-To keep resolving fields from model objects instead of `mirrorsFieldResolver`, pass a `defaultFieldResolver` that reads them, for example from `toJson()`:
+To replace `mirrorsFieldResolver`, read the fields from `toJson()`, for example:
 
 ```dart
 var graphQL = GraphQL(
@@ -26,35 +42,33 @@ var graphQL = GraphQL(
 
 ### New in 9.0.0
 
-* `package:graphql_server2/graphql_transport_ws.dart` implements the `graphql-transport-ws` protocol of the `graphql-ws` library, which current clients such as Apollo Client 3 and urql use for subscriptions over WebSockets. Extend `TransportWSServer` with an `onSubscribe` that runs operations; it enforces the protocol's rules with its close codes (`TransportWSCloseCode`), answers pings, and stops an operation when the client completes it or the connection ends. An error of the connection, such as a binary message, closes it as an invalid message. A subscription's stream that comes after its operation was stopped is cancelled at once, on both protocols, so that its source cleans up.
+* `package:graphql_server2/graphql_transport_ws.dart` serves the `graphql-transport-ws` protocol of current clients, such as Apollo Client 3 and urql. Extend `TransportWSServer`.
 
 ### Fixes in 9.0.0
 
-* **Operations:** A document of several operations, run without an operation name, fails with "Must provide operation name if query contains multiple operations.", where it said "This document does not define any operations.", which is now said only of a document without any.
-* **Types:** A custom scalar, such as `angel3_graphql`'s `Upload`, can be the type of a variable, and is listed by introspection, where it was an unknown type.
-* **Subscriptions:** Cancelling a subscription's stream stops its source at once, where it waited for the source's next event, so a quiet source was never cancelled.
-* **Subscriptions:** The `errors` of a failed subscription event are a list of errors, where they were a list of one list.
-* **subscriptions_transport_ws:** `RemoteClient` of a `StreamChannel<String>`, such as a WebSocket's, reads and writes JSON, where its sink failed with a `TypeError` on the first message, so the protocol could not be served over text. A message that is not a JSON object with a string `type` is left out, where one without it threw. The end of the connection, and its errors, reach the server, which never knew the connection had ended, and a message sent after it has closed is dropped, where it was an uncaught error.
-* **subscriptions_transport_ws:** `stop` cancels an operation, as do `connection_terminate` and the end of the connection, where operations ran until their streams ended, and `done` completes, also after `connection_terminate` or an error of the connection, which closes the connection. A connection that ends while `onConnect` runs is not acknowledged, and starts no keep-alive timer. A `start` of an id in use stops its operation first. An invalid `start` is answered with an `error` message, where it threw, and an operation that throws, or a stream that fails, with its errors, those of a `GraphQLException` one by one. An event keeps its `errors`.
-* **Scalars:** A scalar field whose value is already in its serialized form, and valid, is output as it is, so a `Date` field accepts an ISO 8601 string, as a `MapService` stores dates, instead of failing with "must be DateTime". It is written as the type writes its values, so a `Date` has one format whatever form it came in; an enum keeps the name it was given.
-* **Arguments:** Arguments and variables are deserialized from their validated value, so an `Int` given for `Float!`, `[Float]` or a `Float!` input field is coerced instead of throwing a `TypeError`.
+* **Operations:** A document of several operations, run without an operation name, has an accurate error message.
+* **Types:** A custom scalar can be the type of a variable, and is listed by introspection.
+* **Subscriptions:** Cancelling a subscription stops its source at once, and a failed event's `errors` are a flat list.
+* **subscriptions_transport_ws:** `RemoteClient` works over text channels such as WebSockets, and leaves out invalid messages.
+* **subscriptions_transport_ws:** `stop`, `connection_terminate` and the end of the connection cancel operations, and `done` completes.
+* **subscriptions_transport_ws:** Invalid `start` messages and failed operations are reported to the client, instead of throwing.
+* **Scalars:** A value already in its serialized form, such as an ISO 8601 string for a `Date`, is accepted.
+* **Arguments:** An `Int` given for a `Float`, also in lists and input objects, is converted instead of throwing.
 
 ## 8.0.0
 
 ### Breaking changes in 8.0.0
 
-* **Breaking:** Requires `graphql_parser2` 8.0.0, whose inline fragments may have no type condition.
-* **Breaking:** Requires `graphql_schema2` 8.0.0, whose `validate` returns a failed `ValidationResult` for wrongly typed input instead of throwing. Wrongly typed variables are reported as GraphQL errors.
-* **Breaking:** An argument given as a variable takes the variable's coerced value as is, instead of being validated and deserialized again.
-* **Breaking:** An omitted or `null` variable for an argument with a default value takes that default, instead of failing.
+* **Breaking:** Requires `graphql_parser2` and `graphql_schema2` 8.0.0.
+* **Breaking:** Wrongly typed variables are reported as GraphQL errors.
+* **Breaking:** An argument given as a variable takes the variable's value, without being validated again.
+* **Breaking:** An omitted or `null` variable for an argument with a default value takes that default.
 
 ### Fixes in 8.0.0
 
-* **Unions:** A field of a union type no longer throws a `TypeError` when its value is completed.
-* **Variables:** Enum variables are accepted; they failed because their Dart value was validated again as a name.
-* **Variables:** A `null` variable for a non-null argument is reported as an error naming the argument.
-* **Directives:** `@skip` and `@include` apply to fragment spreads and inline fragments, not only fields.
-* **Directives:** `@skip` and `@include` find their `if` argument among several arguments.
+* **Unions:** Fields of a union type can be completed, instead of throwing a `TypeError`.
+* **Variables:** Enum variables are accepted, and `null` for a non-null argument is an error naming the argument.
+* **Directives:** `@skip` and `@include` apply to fragments, and find `if` among several arguments.
 * **Fragments:** An inline fragment without a type condition applies to any type.
 
 ## 7.0.0
