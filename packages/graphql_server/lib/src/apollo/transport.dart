@@ -89,7 +89,8 @@ class GraphQLResult {
   /// The data, or a [Stream] of results for a subscription.
   final dynamic data;
 
-  /// The errors that made the operation fail, if any.
+  /// The errors of the operation, if any. [data] may still hold the fields that
+  /// did not fail, as that of a [GraphQLException] does.
   final Iterable<GraphQLExceptionError> errors;
 
   /// Creates a result.

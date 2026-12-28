@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:graphql_parser2/graphql_parser2.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
+import 'package:source_span/source_span.dart';
 
 import 'introspection.dart';
 
@@ -191,7 +192,8 @@ class GraphQL {
   /// arguments, and [initialValue] is the parent of the root fields.
   ///
   /// Errors are thrown as a [GraphQLException], or a [SyntaxError] if [text]
-  /// has an invalid token.
+  /// has an invalid token. If only some fields of a query or mutation failed,
+  /// it has the data of the others: see [GraphQLException.data].
   Future parseAndExecute(
     String text, {
     String? operationName,
@@ -240,21 +242,13 @@ class GraphQL {
   }) async {
     var operation = getOperation(document, operationName);
     _checkFragmentCycles(document);
+    _checkFields(document, operation, schema);
     var coercedVariableValues = coerceVariableValues(
       schema,
       operation,
       variableValues,
     );
-    if (operation.isQuery) {
-      return await executeQuery(
-        document,
-        operation,
-        schema,
-        coercedVariableValues,
-        initialValue,
-        globalVariables,
-      );
-    } else if (operation.isSubscription) {
+    if (operation.isSubscription) {
       return await subscribe(
         document,
         operation,
@@ -263,15 +257,192 @@ class GraphQL {
         globalVariables,
         initialValue,
       );
-    } else {
-      return executeMutation(
+    }
+
+    var execute = operation.isQuery ? executeQuery : executeMutation;
+    var errors = <GraphQLExceptionError>[];
+    Object? data;
+    try {
+      data = await execute(
         document,
         operation,
         schema,
         coercedVariableValues,
         initialValue,
         globalVariables,
+        errors: errors,
       );
+    } catch (e, st) {
+      errors.addAll(_errorsOf(e, st));
+    }
+    if (errors.isNotEmpty) throw GraphQLException.withData(errors, data);
+    return data;
+  }
+
+  /// Throws if [operation], or a fragment it uses, selects a field its type does
+  /// not define, or refers to an unknown fragment or type.
+  void _checkFields(
+    DocumentContext document,
+    OperationDefinitionContext operation,
+    GraphQLSchema schema,
+  ) {
+    var (kind, root) = operation.isMutation
+        ? ('mutation', schema.mutationType)
+        : operation.isSubscription
+        ? ('subscription', schema.subscriptionType)
+        : ('query', schema.queryType);
+    if (root == null) {
+      throw GraphQLException.fromSourceSpan(
+        'The schema does not define a $kind type.',
+        operation.span!,
+      );
+    }
+
+    var errors = <GraphQLExceptionError>[];
+    void report(String message, FileSpan? span) =>
+        errors.addAll(_errorsAt([message], _locationOf(span!)).errors);
+
+    /// The type of the fragment condition [condition], within [parent].
+    GraphQLType? typeOf(TypeConditionContext condition, GraphQLType parent) {
+      var name = condition.typeName.name;
+      // Introspection extends a copy of the query type, so the root is not
+      // looked up among the other types.
+      for (var type in [parent, root]) {
+        if (type.name == name) return type;
+      }
+      GraphQLType? type;
+      try {
+        type = convertType(
+          TypeContext(condition.typeName, null),
+          usePolymorphicName: true,
+          parent: parent is GraphQLObjectType ? parent : null,
+        );
+      } on ArgumentError {
+        report('Unknown type "$name".', condition.span);
+        return null;
+      }
+      if (type is GraphQLObjectType || type is GraphQLUnionType) return type;
+      report('A fragment cannot be on type "$name".', condition.span);
+      return null;
+    }
+
+    var visited = <(String?, GraphQLType)>{};
+    void check(SelectionSetContext selectionSet, GraphQLType type) {
+      for (var selection in selectionSet.selections) {
+        if (selection.field case var field?) {
+          var name = field.fieldName.alias?.name ?? field.fieldName.name;
+          if (name == '__typename') continue;
+          var fieldType = type is GraphQLObjectType
+              ? type.fields.firstWhereOrNull((f) => f.name == name)?.type
+              : null;
+          if (fieldType == null) {
+            report(
+              'Cannot query field "$name" on type "${type.name}".',
+              field.fieldName.span,
+            );
+            continue;
+          }
+          var fields = field.selectionSet;
+          if (fields == null) continue;
+          var inner = _innermost(fieldType);
+          if (inner is GraphQLObjectType || inner is GraphQLUnionType) {
+            check(fields, inner);
+          } else {
+            report(
+              'Field "$name" cannot have a selection, since type "${inner.name}" '
+              'has no fields.',
+              field.fieldName.span,
+            );
+          }
+        } else if (selection.fragmentSpread case var spread?) {
+          var fragment = document.definitions
+              .whereType<FragmentDefinitionContext>()
+              .firstWhereOrNull((f) => f.name == spread.name);
+          if (fragment == null) {
+            report('Unknown fragment "${spread.name}".', spread.span);
+            continue;
+          }
+          var on = typeOf(fragment.typeCondition, type);
+          if (on != null && visited.add((fragment.name, on))) {
+            check(fragment.selectionSet, on);
+          }
+        } else if (selection.inlineFragment case var fragment?) {
+          var condition = fragment.typeCondition;
+          var on = condition == null ? type : typeOf(condition, type);
+          if (on != null) check(fragment.selectionSet, on);
+        }
+      }
+    }
+
+    check(operation.selectionSet, root);
+    if (errors.isNotEmpty) throw GraphQLException(errors);
+  }
+
+  /// The type within any lists and non-null types that [type] is made of.
+  GraphQLType _innermost(GraphQLType type) => switch (type) {
+    GraphQLNonNullableType(:var ofType) => _innermost(ofType),
+    GraphQLListType(:var ofType) => _innermost(ofType),
+    _ => type,
+  };
+
+  GraphExceptionErrorLocation _locationOf(FileSpan span) =>
+      GraphExceptionErrorLocation.fromSourceLocation(span.start);
+
+  /// The errors of [e], thrown while resolving the field at [path] of the
+  /// response, selected by [field]. Those that already have a path, of a field
+  /// within it, keep it.
+  List<GraphQLExceptionError> _errorsOf(
+    Object e,
+    StackTrace stackTrace, [
+    List<Object>? path,
+    SelectionContext? field,
+  ]) {
+    var span = field?.field?.fieldName.span;
+    var errors = e is GraphQLException
+        ? e.errors
+        : [
+            GraphQLExceptionError(
+              e.toString(),
+              originalError: e,
+              stackTrace: stackTrace,
+            ),
+          ];
+    return [
+      for (var error in errors)
+        error.path != null
+            ? error
+            : GraphQLExceptionError(
+                error.message,
+                locations: error.locations.isEmpty && span != null
+                    ? [_locationOf(span)]
+                    : error.locations,
+                path: path,
+                originalError: error.originalError,
+                stackTrace: error.stackTrace,
+              ),
+    ];
+  }
+
+  /// Runs [resolve] for the value at [path] of the response, of [type].
+  ///
+  /// If it throws, its errors are added to [errors] and the value is `null`; or
+  /// if [type] is non-null, thrown again, to make its parent `null` instead.
+  /// Without [errors], whatever it throws is thrown again.
+  Future<dynamic> _nullOnError(
+    GraphQLType type,
+    SelectionContext field,
+    List<Object> path,
+    List<GraphQLExceptionError>? errors,
+    Future<dynamic> Function() resolve,
+  ) async {
+    try {
+      return await resolve();
+    } catch (e, st) {
+      if (errors == null) rethrow;
+      var located = _errorsOf(e, st, path, field);
+      if (type is GraphQLNonNullableType) throw GraphQLException(located);
+      errors.addAll(located);
+      return null;
     }
   }
 
@@ -405,10 +576,7 @@ class GraphQL {
     var type = convertType(definition.type);
     var validation = type.validate(definition.variable.name, value);
     if (!validation.successful) {
-      throw _errorsAt(
-        validation.errors,
-        GraphExceptionErrorLocation.fromSourceLocation(definition.span.start),
-      );
+      throw _errorsAt(validation.errors, _locationOf(definition.span));
     }
     // Deserialize the validated value, which carries coercions such as Int to
     // Float, rather than the raw input.
@@ -477,14 +645,18 @@ class GraphQL {
   ];
 
   /// Executes a query and returns its data.
+  ///
+  /// The errors of a nullable field are added to [errors], and it is `null`;
+  /// without [errors], they are thrown.
   Future<Map<String, dynamic>> executeQuery(
     DocumentContext document,
     OperationDefinitionContext query,
     GraphQLSchema schema,
     Map<String, dynamic> variableValues,
     initialValue,
-    Map<String, dynamic> globalVariables,
-  ) async {
+    Map<String, dynamic> globalVariables, {
+    List<GraphQLExceptionError>? errors,
+  }) async {
     var queryType = schema.queryType;
     var selectionSet = query.selectionSet;
 
@@ -496,18 +668,23 @@ class GraphQL {
       variableValues,
       globalVariables,
       lazy: makeLazy(variableValues),
+      errors: errors,
     );
   }
 
   /// Executes a mutation, its fields one after the other, and returns its data.
-  Future<Map<String?, dynamic>> executeMutation(
+  ///
+  /// The errors of a nullable field are added to [errors], and it is `null`;
+  /// without [errors], they are thrown.
+  Future<Map<String, dynamic>> executeMutation(
     DocumentContext document,
     OperationDefinitionContext mutation,
     GraphQLSchema schema,
     Map<String, dynamic> variableValues,
     initialValue,
-    Map<String, dynamic> globalVariables,
-  ) async {
+    Map<String, dynamic> globalVariables, {
+    List<GraphQLExceptionError>? errors,
+  }) async {
     var mutationType = schema.mutationType;
 
     if (mutationType == null) {
@@ -525,6 +702,7 @@ class GraphQL {
       variableValues,
       globalVariables,
       lazy: makeLazy(variableValues),
+      errors: errors,
     );
   }
 
@@ -629,7 +807,7 @@ class GraphQL {
 
   /// Executes [subscription] on one event, given as [initialValue].
   ///
-  /// Returns its `data`, and its `errors` if it failed.
+  /// Returns its `data`, and its `errors` if any field failed.
   Future<Map<String, dynamic>> executeSubscriptionEvent(
     DocumentContext document,
     OperationDefinitionContext subscription,
@@ -646,8 +824,10 @@ class GraphQL {
         subscription.span!,
       );
     }
+    var errors = <GraphQLExceptionError>[];
+    Object? data;
     try {
-      var data = await executeSelectionSet(
+      data = await executeSelectionSet(
         document,
         selectionSet,
         subscriptionType,
@@ -655,11 +835,15 @@ class GraphQL {
         variableValues,
         globalVariables,
         lazy: makeLazy(variableValues),
+        errors: errors,
       );
-      return {'data': data};
-    } on GraphQLException catch (e) {
-      return {'data': null, 'errors': e.errors.map((e) => e.toJson()).toList()};
+    } catch (e, st) {
+      errors.addAll(_errorsOf(e, st));
     }
+    return {
+      'data': data,
+      if (errors.isNotEmpty) 'errors': [for (var e in errors) e.toJson()],
+    };
   }
 
   /// Calls the resolver of a subscription field; a result that is not a
@@ -689,6 +873,9 @@ class GraphQL {
 
   /// Resolves the fields [selectionSet] selects on [objectValue], one after the
   /// other. Fields that [objectType] does not define are left out.
+  ///
+  /// The errors of a nullable field are added to [errors], with its path within
+  /// [path], and it is `null`; without [errors], they are thrown.
   Future<Map<String, dynamic>> executeSelectionSet(
     DocumentContext document,
     SelectionSetContext selectionSet,
@@ -698,6 +885,8 @@ class GraphQL {
     Map<String, dynamic> globalVariables, {
     List<List> lazy = const [],
     GraphQLObjectType? parentType,
+    List<Object> path = const [],
+    List<GraphQLExceptionError>? errors,
   }) async {
     var groupedFieldSet = collectFields(
       document,
@@ -747,16 +936,25 @@ class GraphQL {
           continue;
         }
 
-        value = await executeField(
-          document,
-          fieldName,
-          objectType,
-          objectValue,
-          fields,
+        final fieldPath = [...path, responseKey];
+        value = await _nullOnError(
           fieldType,
-          variableValues,
-          globalVariables,
-          lazy: nextLazy,
+          fields.first,
+          fieldPath,
+          errors,
+          () => executeField(
+            document,
+            fieldName,
+            objectType,
+            objectValue,
+            fields,
+            fieldType,
+            variableValues,
+            globalVariables,
+            lazy: nextLazy,
+            path: fieldPath,
+            errors: errors,
+          ),
         );
       }
 
@@ -787,6 +985,8 @@ class GraphQL {
     Map<String, dynamic> variableValues,
     Map<String, dynamic> globalVariables, {
     List<List> lazy = const [],
+    List<Object> path = const [],
+    List<GraphQLExceptionError>? errors,
   }) async {
     var field = fields[0];
     var argumentValues = coerceArgumentValues(
@@ -809,6 +1009,8 @@ class GraphQL {
       variableValues,
       globalVariables,
       lazy: lazy,
+      path: path,
+      errors: errors,
     );
   }
 
@@ -1018,6 +1220,8 @@ class GraphQL {
     Map<String, dynamic> variableValues,
     Map<String, dynamic> globalVariables, {
     List<List> lazy = const [],
+    List<Object> path = const [],
+    List<GraphQLExceptionError>? errors,
   }) async {
     if (fieldType is GraphQLNonNullableType) {
       var innerType = fieldType.ofType;
@@ -1030,6 +1234,8 @@ class GraphQL {
         variableValues,
         globalVariables,
         lazy: lazy,
+        path: path,
+        errors: errors,
       );
 
       if (completedResult == null) {
@@ -1057,15 +1263,23 @@ class GraphQL {
       // Future.wait also handles the errors after the first, which would
       // otherwise be uncaught, and could end the program.
       return await Future.wait([
-        for (var resultItem in result)
-          completeValue(
-            document,
-            '(item in "$fieldName")',
+        for (var (i, resultItem) in result.indexed)
+          _nullOnError(
             innerType,
-            fields,
-            resultItem,
-            variableValues,
-            globalVariables,
+            fields.first,
+            [...path, i],
+            errors,
+            () => completeValue(
+              document,
+              '(item in "$fieldName")',
+              innerType,
+              fields,
+              resultItem,
+              variableValues,
+              globalVariables,
+              path: [...path, i],
+              errors: errors,
+            ),
           ),
       ]);
     }
@@ -1118,6 +1332,8 @@ class GraphQL {
         globalVariables,
         lazy: lazy,
         parentType: fieldType is GraphQLObjectType ? fieldType : null,
+        path: path,
+        errors: errors,
       );
     }
 

@@ -2,10 +2,19 @@
 
 ## 9.1.0
 
+### Breaking changes in 9.1.0
+
+* **Breaking:** A request that selects an unknown field, or uses an unknown fragment or type, is rejected before it runs, where the field was left out.
+* **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved, also the later ones of a mutation. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
+* **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
+* **Breaking:** The locations of errors count from 1, instead of 0.
+
 ### New in 9.1.0
 
 * Requires Dart 3.14 or later, and `graphql_parser2` and `graphql_schema2` 9.0.0.
 * The whole public API is documented.
+* Errors have the `path` of the field that failed.
+* Introspection has the newer fields that tools ask for, such as `specifiedByURL` and `isRepeatable`.
 
 ### Fixes in 9.1.0
 

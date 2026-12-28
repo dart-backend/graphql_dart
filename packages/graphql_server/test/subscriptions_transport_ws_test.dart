@@ -42,7 +42,7 @@ class _Server extends Server {
         ),
       );
     } on GraphQLException catch (e) {
-      return GraphQLResult(null, errors: e.errors);
+      return GraphQLResult(e.data, errors: e.errors);
     }
   }
 }
@@ -264,10 +264,15 @@ void main() {
   });
 
   test('an operation that throws is answered with errors', () async {
-    start('1', '{ boom }');
+    start('1', '{ hello boom }');
     var data = await next();
     expect(data['type'], 'data');
-    expect(data['payload']['errors'], isNotEmpty);
+    expect(data['payload'], {
+      'errors': [
+        containsPair('path', ['boom']),
+      ],
+      'data': {'hello': 'world', 'boom': null},
+    });
     expect(await next(), {'type': 'complete', 'id': '1'});
   });
 

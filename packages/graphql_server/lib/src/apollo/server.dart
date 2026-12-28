@@ -138,7 +138,7 @@ abstract class Server {
       );
     } catch (e) {
       if (!_isActive(id, operation)) return;
-      _send(id, operation, {'errors': _errorsOf(e)});
+      _send(id, operation, _responseOf(e));
       return _finish(id, operation);
     }
     if (!_isActive(id, operation)) {
@@ -154,6 +154,7 @@ abstract class Server {
     if (result.errors.isNotEmpty) {
       _send(id, operation, {
         'errors': result.errors.map((e) => e.toJson()).toList(),
+        'data': ?data,
       });
       return _finish(id, operation);
     }
@@ -173,7 +174,7 @@ abstract class Server {
           );
         },
         onError: (Object e) {
-          _send(id, operation, {'errors': _errorsOf(e)});
+          _send(id, operation, _responseOf(e));
           _finish(id, operation);
         },
         onDone: () => _finish(id, operation),
@@ -190,12 +191,10 @@ abstract class Server {
   bool _isActive(String id, _Operation operation) =>
       !_ended && identical(_operations[id], operation);
 
-  /// The JSON errors of [e]: those of a [GraphQLException], or its message.
-  List<Map<String, dynamic>> _errorsOf(Object e) => e is GraphQLException
-      ? e.errors.map((e) => e.toJson()).toList()
-      : [
-          {'message': e.toString()},
-        ];
+  /// The response of [e]: that of a [GraphQLException], or its message.
+  Map<String, dynamic> _responseOf(Object e) =>
+      (e is GraphQLException ? e : GraphQLException.fromMessage(e.toString()))
+          .toJson();
 
   void _send(String id, _Operation operation, Object? payload) {
     if (_isActive(id, operation)) {

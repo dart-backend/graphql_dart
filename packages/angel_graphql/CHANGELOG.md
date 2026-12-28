@@ -2,6 +2,10 @@
 
 ## 10.1.0
 
+### Breaking changes in 10.1.0
+
+* **Breaking:** Responses follow `graphql_server2` 9.1.0: unknown fields are errors, a field that fails leaves the `data` of the others, and locations count from 1. See its change log.
+
 ### New in 10.1.0
 
 * Requires Dart 3.14 or later, and `graphql_parser2` and `graphql_schema2` 9.0.0.

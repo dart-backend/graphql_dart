@@ -51,6 +51,8 @@ void main() async {
 }
 ```
 
+If only some fields fail, the others are still resolved. The exception then has their `data`, where a field that failed is `null` (or its parent, if it is non-null), and `toJson()` gives the whole response, `{errors: [...], data: {...}}`. Each error has the `path` of its field, and an `originalError` and `stackTrace` for your logs if a resolver threw anything but a `GraphQLException`. A request with an unknown field is rejected before it runs.
+
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 
 HTTP handling, like `graphQLHttp` in `graphql-js`, is not included, as it depends on the framework you use. The `graphQLHttp` of `package:angel3_graphql` is an example: [`graphql_http.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/angel_graphql/lib/src/graphql_http.dart)

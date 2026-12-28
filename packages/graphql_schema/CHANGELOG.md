@@ -2,11 +2,18 @@
 
 ## 9.0.0
 
+### Breaking changes in 9.0.0
+
+* **Breaking:** `GraphExceptionErrorLocation` counts lines and columns from 1, as the specification does, instead of 0.
+* **Breaking:** `GraphQLException.toJson` returns a `Map<String, dynamic>`, as it can also have `data`.
+
 ### New in 9.0.0
 
 * Requires Dart 3.14 or later.
 * The whole public API is documented.
 * `GraphQLObjectType` and `objectType` have `isTypeOf`, which tells the types of a union or interface apart when resolvers return model objects.
+* `GraphQLException` has `data` and `hasData`, for an operation of which some fields failed.
+* `GraphQLExceptionError` has the `path` of the field that failed, and the `originalError` and `stackTrace` of what its resolver threw.
 
 ### Fixes in 9.0.0
 

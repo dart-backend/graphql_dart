@@ -73,6 +73,39 @@ void _setFile(Map<String, dynamic> variables, Object? path, UploadedFile file) {
   }
 }
 
+void _log(RequestContext req, Object error, StackTrace? stackTrace) =>
+    req.app?.logger.severe(
+      'An error occurred while processing GraphQL query at ${req.uri}.',
+      error,
+      stackTrace,
+    );
+
+/// Logs what the resolvers of [e] threw, except an [AngelHttpException], which
+/// is meant for the client: its message and errors are given instead.
+GraphQLException _withoutOriginals(RequestContext req, GraphQLException e) {
+  var errors = <GraphQLExceptionError>[];
+  for (var error in e.errors) {
+    var original = error.originalError;
+    if (original is AngelHttpException) {
+      for (var message in [original.message, ...original.errors]) {
+        errors.add(
+          GraphQLExceptionError(
+            message,
+            locations: error.locations,
+            path: error.path,
+          ),
+        );
+      }
+      continue;
+    }
+    if (original != null) _log(req, original, error.stackTrace);
+    errors.add(error);
+  }
+  return e.hasData
+      ? GraphQLException.withData(errors, e.data)
+      : GraphQLException(errors);
+}
+
 /// A [RequestHandler] that serves a spec-compliant GraphQL backend.
 ///
 /// Follows the guidelines listed here:
@@ -279,16 +312,9 @@ RequestHandler graphQLHttp(
     } on SyntaxError catch (e) {
       return GraphQLException.fromSourceSpan(e.message, e.span!).toJson();
     } on GraphQLException catch (e) {
-      return e.toJson();
+      return _withoutOriginals(req, e).toJson();
     } catch (e, st) {
-      if (req.app?.logger != null) {
-        req.app!.logger.severe(
-          'An error occurred while processing GraphQL query at ${req.uri}.',
-          e,
-          st,
-        );
-      }
-
+      _log(req, e, st);
       return GraphQLException.fromMessage(e.toString()).toJson();
     }
   };

@@ -72,8 +72,19 @@ class GraphQLException implements Exception {
   /// A list of all specific errors, with text representation, that caused this exception.
   final List<GraphQLExceptionError> errors;
 
+  /// The data of the fields that did not fail, if [hasData].
+  final Object? data;
+
+  /// Whether the operation was executed, so that its response has [data], which
+  /// may be `null`; `false` if the request was rejected before that.
+  final bool hasData;
+
   /// Creates an exception of [errors].
-  GraphQLException(this.errors);
+  GraphQLException(this.errors) : data = null, hasData = false;
+
+  /// Creates an exception of the [errors] of an operation that was executed,
+  /// with the [data] of the fields that did not fail.
+  GraphQLException.withData(this.errors, this.data) : hasData = true;
 
   /// An exception of one error, without a location.
   factory GraphQLException.fromMessage(String message) {
@@ -83,7 +94,6 @@ class GraphQLException implements Exception {
   /// An exception of one error, located at the start of [span].
   factory GraphQLException.fromSourceSpan(String message, FileSpan span) {
     return GraphQLException([
-      /// Creates an error, at [locations] if known.
       GraphQLExceptionError(
         message,
         locations: [GraphExceptionErrorLocation.fromSourceLocation(span.start)],
@@ -91,9 +101,12 @@ class GraphQLException implements Exception {
     ]);
   }
 
-  /// The `errors` of a GraphQL response, as JSON.
-  Map<String, List<Map<String, dynamic>>> toJson() {
-    return {'errors': errors.map((e) => e.toJson()).toList()};
+  /// The GraphQL response, as JSON: its `errors`, and its `data` if [hasData].
+  Map<String, dynamic> toJson() {
+    return {
+      'errors': errors.map((e) => e.toJson()).toList(),
+      if (hasData) 'data': data,
+    };
   }
 
   @override
@@ -113,8 +126,25 @@ class GraphQLExceptionError {
   /// triggered an error.
   final List<GraphExceptionErrorLocation> locations;
 
+  /// The path in the response of the field that failed, of response keys and
+  /// list indices, such as `['users', 0, 'name']`; `null` if no field did.
+  final List<Object>? path;
+
+  /// What a resolver threw, if it was not a [GraphQLException], for logging. It
+  /// is not part of [toJson].
+  final Object? originalError;
+
+  /// Where [originalError] was thrown.
+  final StackTrace? stackTrace;
+
   /// Creates an error, at [locations] if known.
-  GraphQLExceptionError(this.message, {this.locations = const []});
+  GraphQLExceptionError(
+    this.message, {
+    this.locations = const [],
+    this.path,
+    this.originalError,
+    this.stackTrace,
+  });
 
   /// This error as JSON, as in the `errors` of a GraphQL response.
   Map<String, dynamic> toJson() {
@@ -122,6 +152,7 @@ class GraphQLExceptionError {
     if (locations.isNotEmpty == true) {
       out['locations'] = locations.map((l) => l.toJson()).toList();
     }
+    if (path != null) out['path'] = path;
     return out;
   }
 }
@@ -130,20 +161,20 @@ class GraphQLExceptionError {
 ///
 /// This is analogous to a [SourceLocation] from `package:source_span`.
 class GraphExceptionErrorLocation {
-  /// The line, counted from 0 as in `package:source_span`.
+  /// The line, counted from 1.
   final int line;
 
-  /// The column, counted from 0 as in `package:source_span`.
+  /// The column, counted from 1.
   final int column;
 
   /// Creates a location from its [line] and [column].
   GraphExceptionErrorLocation(this.line, this.column);
 
-  /// The line and column of [location].
+  /// The line and column of [location], which counts them from 0.
   factory GraphExceptionErrorLocation.fromSourceLocation(
     SourceLocation location,
   ) {
-    return GraphExceptionErrorLocation(location.line, location.column);
+    return GraphExceptionErrorLocation(location.line + 1, location.column + 1);
   }
 
   /// This location as JSON.

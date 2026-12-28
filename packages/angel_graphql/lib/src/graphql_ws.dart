@@ -189,7 +189,7 @@ class _LegacyServer extends stw.Server {
     try {
       return stw.GraphQLResult(await run(query, variables, operationName));
     } on GraphQLException catch (e) {
-      return stw.GraphQLResult(null, errors: e.errors);
+      return stw.GraphQLResult(e.data, errors: e.errors);
     }
   }
 }

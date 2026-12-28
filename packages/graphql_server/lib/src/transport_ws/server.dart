@@ -81,7 +81,7 @@ abstract class TransportWSServer {
   /// Returns the data of a query or mutation, or a `Stream` of execution
   /// results (`{'data': ...}`, with `'errors'` if any) of a subscription, as
   /// `GraphQL.parseAndExecute` does. A [GraphQLException] it throws is sent
-  /// as an `error` message.
+  /// as an `error` message, or if it has data, as the operation's result.
   FutureOr<Object?> onSubscribe(
     String id,
     String query, {
@@ -213,8 +213,18 @@ abstract class TransportWSServer {
         extensions: (extensions as Map?)?.cast<String, dynamic>(),
       );
     } catch (e) {
-      if (operation.isActive(this, id)) _sendError(id, e);
-      return;
+      if (!operation.isActive(this, id)) return;
+      if (e is GraphQLException && e.hasData) {
+        _send(
+          TransportWSMessage(
+            TransportWSMessage.next,
+            id: id,
+            payload: e.toJson(),
+          ),
+        );
+        return _complete(id);
+      }
+      return _sendError(id, e);
     }
     if (!operation.isActive(this, id)) {
       // Stopped while it ran: a stream it gave is listened to and cancelled

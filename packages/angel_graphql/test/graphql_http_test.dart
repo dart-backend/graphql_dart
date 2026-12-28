@@ -6,6 +6,7 @@ import 'package:angel3_framework/http.dart';
 import 'package:angel3_graphql/angel3_graphql.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
 /// The requests of `graphQLHttp`: https://github.com/dart-backend/graphql_dart/issues/17
@@ -14,6 +15,7 @@ void main() {
   late Uri uri;
   late HttpClient client;
   late int added;
+  late Logger logger;
   late int status;
 
   setUp(() async {
@@ -28,6 +30,13 @@ void main() {
               graphQLString,
               inputs: [GraphQLFieldInput('name', graphQLString)],
               resolve: (_, args) => 'Hello, ${args['name'] ?? 'world'}!',
+            ),
+            field('broken', graphQLString, resolve: (_, _) => throw 'Oops'),
+            field(
+              'forbidden',
+              graphQLString,
+              resolve: (_, _) =>
+                  throw AngelHttpException.forbidden(message: 'Not yours'),
             ),
           ],
         ),
@@ -59,7 +68,8 @@ void main() {
         ),
       ),
     );
-    var app = Angel();
+    logger = Logger.detached('test');
+    var app = Angel(logger: logger);
     app.all('/graphql', graphQLHttp(graphQL));
     app.all('/open', graphQLHttp(graphQL, requirePreflight: false));
     http = AngelHttp(app);
@@ -115,6 +125,31 @@ void main() {
         },
       );
     });
+  });
+
+  test('fields that fail leave the others, and are logged', () async {
+    var logged = <Object?>[];
+    logger.onRecord.listen((record) => logged.add(record.error));
+    expect(await postJson({'query': '{ hello broken forbidden }'}), {
+      'errors': [
+        {
+          'message': 'Oops',
+          'locations': [
+            {'line': 1, 'column': 9},
+          ],
+          'path': ['broken'],
+        },
+        {
+          'message': 'Not yours',
+          'locations': [
+            {'line': 1, 'column': 16},
+          ],
+          'path': ['forbidden'],
+        },
+      ],
+      'data': {'hello': 'Hello, world!', 'broken': null, 'forbidden': null},
+    });
+    expect(logged, ['Oops']);
   });
 
   test('GET reads its query parameters', () async {

@@ -18,6 +18,7 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
   var schemaType = objectType(
     '__Schema',
     fields: [
+      field('description', graphQLString, resolve: (_, _) => null),
       field(
         'types',
         listOf(typeType),
@@ -181,6 +182,8 @@ GraphQLObjectType _createTypeType() {
   return objectType(
     '__Type',
     fields: [
+      field('specifiedByURL', graphQLString, resolve: (_, _) => null),
+      field('isOneOf', graphQLBoolean, resolve: (_, _) => false),
       field(
         'name',
         graphQLString,
@@ -357,6 +360,12 @@ GraphQLObjectType _reflectInputValueType() {
     '__InputValue',
     fields: [
       field(
+        'isDeprecated',
+        graphQLBoolean.nonNullable(),
+        resolve: (_, _) => false,
+      ),
+      field('deprecationReason', graphQLString, resolve: (_, _) => null),
+      field(
         'name',
         graphQLString.nonNullable(),
         resolve: (obj, _) =>
@@ -397,6 +406,11 @@ GraphQLObjectType _reflectDirectiveType() {
   return _directiveType ??= objectType(
     '__Directive',
     fields: [
+      field(
+        'isRepeatable',
+        graphQLBoolean.nonNullable(),
+        resolve: (_, _) => false,
+      ),
       field(
         'name',
         graphQLString.nonNullable(),

@@ -120,6 +120,7 @@ void main() {
             inputs: [GraphQLFieldInput('name', graphQLString)],
             resolve: (_, args) => 'Hello, ${args['name'] ?? 'world'}!',
           ),
+          field('partial', graphQLString, resolve: (_, _) => throw 'Oops'),
         ],
       ),
       subscriptionType: objectType(
@@ -235,6 +236,25 @@ void main() {
 
       client.send({'type': 'ping'});
       expect(await client.next(), {'type': 'pong'});
+    });
+
+    test('an operation with failed fields is sent with its data', () async {
+      var client = _Client(graphQL);
+      await client.connect();
+      client.send({
+        'id': '1',
+        'type': 'subscribe',
+        'payload': {'query': '{ hello partial }'},
+      });
+      var message = await client.next();
+      expect(message['type'], 'next');
+      expect(message['payload'], {
+        'errors': [
+          containsPair('path', ['partial']),
+        ],
+        'data': {'hello': isA<String>(), 'partial': null},
+      });
+      expect(await client.next(), {'type': 'complete', 'id': '1'});
     });
 
     test('the end of the connection stops its subscriptions', () async {

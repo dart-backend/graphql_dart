@@ -76,7 +76,7 @@ void main() {
       graphQLFor(todoType).parseAndExecute(query),
       throwsA(
         isA<GraphQLException>().having(
-          (e) => e.errors.single.message,
+          (e) => e.errors.first.message,
           'message',
           startsWith('Cannot resolve field "text" of type "Todo" from a Todo'),
         ),
