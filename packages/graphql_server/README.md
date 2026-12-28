@@ -64,7 +64,7 @@ A field's `resolve` callback gets its parent value and its arguments. A field wi
 
 A field that can be resolved neither way is an error that names the field, rather than `null`.
 
-Values are converted to their GraphQL type when they are output: a `DateTime`, or an ISO 8601 string such as those a `MapService` stores, for a `Date`; a Dart enum value for an enum. Arguments and variables are validated against their types, and an `Int` is accepted where a `Float` is expected.
+Values are converted to their GraphQL type when they are output: a `DateTime`, or an ISO 8601 string such as those a `MapService` stores, for a `Date`; a Dart enum value for an enum. Arguments and variables are validated against their types, and an `Int` is accepted where a `Float` is expected, an integer for an `ID`, and a single value for a list.
 
 ## Subscriptions
 

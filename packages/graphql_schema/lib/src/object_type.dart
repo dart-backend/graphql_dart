@@ -228,6 +228,12 @@ class GraphQLObjectType
           continue;
         }
 
+        // These are coerced as input only.
+        if (!_isOutputShape(field.type, v)) {
+          errors.add('$key: Expected "$k" to be of type ${field.type}.');
+          continue;
+        }
+
         // Only resolver output is validated against an object type, so a value
         // may be a Dart value (such as an enum's) to convert first.
         var result = field.type.validate(
@@ -357,6 +363,17 @@ bool _compareOnce(Object a, Object b, bool Function() compare) {
     if (--_comparisonDepth == 0) _provenEqual.clear();
   }
 }
+
+/// Whether [value] could be output of [type] without the coercions that only
+/// input has: of a single value to a list, and of an integer to an ID.
+bool _isOutputShape(GraphQLType type, dynamic value) => switch (type) {
+  GraphQLNonNullableType(:var ofType) => _isOutputShape(ofType, value),
+  GraphQLListType(:var ofType) =>
+    value is Iterable &&
+        value.every((v) => v == null || _isOutputShape(ofType, v)),
+  _GraphQLIdType() => value is! int,
+  _ => true,
+};
 
 /// Converts resolver output [value] for validation against [type]. Lists are
 /// converted item by item, so one item that cannot be converted is reported on

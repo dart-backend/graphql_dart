@@ -9,9 +9,8 @@ final GraphQLScalarType<String, String> graphQLString = GraphQLStringType();
 /// The ID scalar type represents a unique identifier, often used to re-fetch an object or as the key for a cache.
 ///
 /// The ID type is serialized in the same way as a String; however, defining it as an ID signifies that it is not intended to be human‐readable.
-final GraphQLScalarType<String, String> graphQLId = GraphQLStringType(
-  name: 'ID',
-);
+/// As input, it also accepts an integer, which it converts to a `String`.
+final GraphQLScalarType<String, String> graphQLId = _GraphQLIdType();
 
 /// A `String` of at least one character.
 final graphQLNonEmptyString = GraphQLStringMinType(
@@ -261,6 +260,14 @@ class GraphQLStringType extends GraphQLScalarType<String, String> {
 
   @override
   GraphQLType<String, String> coerceToInputObject() => this;
+}
+
+class _GraphQLIdType extends GraphQLStringType {
+  _GraphQLIdType() : super(name: 'ID');
+
+  @override
+  ValidationResult<String> validate(String key, input) =>
+      super.validate(key, input is int ? '$input' : input);
 }
 
 /// A string type that rejects input shorter than [min].

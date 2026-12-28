@@ -31,6 +31,26 @@ void main() {
     });
   });
 
+  test('rejects empty braces and parentheses', () {
+    const selections = ['A selection set cannot be empty.'];
+    for (var text in [
+      '{}',
+      'query {}',
+      '{ user { } }',
+      '{ ... on User {} }',
+      'fragment F on User {}',
+    ]) {
+      expect(errorsOf(text), selections, reason: text);
+    }
+    expect(errorsOf('{ user() }'), ['An argument list cannot be empty.']);
+    expect(errorsOf('query Q() { a }'), [
+      'Variable definitions cannot be empty.',
+    ]);
+    // Values can be empty, and a malformed item is one error.
+    expect(errorsOf('{ a(x: {}, y: []) }'), isEmpty);
+    expect(errorsOf('{ a(x) }'), ['Missing colon after name in argument.']);
+  });
+
   group('numbers', () {
     test('uppercase and signed exponents', () {
       expect(argumentValue('{ a(x: 1E2) }'), 100);

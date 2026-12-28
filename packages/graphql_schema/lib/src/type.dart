@@ -88,8 +88,15 @@ class GraphQLListType<Value, Serialized>
 
   @override
   ValidationResult<List<Serialized>> validate(String key, input) {
-    if (input is! Iterable) {
+    if (input == null) {
       return ValidationResult._failure(['Expected "$key" to be a list.']);
+    }
+    // GraphQL coerces a single value to a list of it.
+    if (input is! Iterable) {
+      var result = ofType.validate(key, input);
+      return result.successful
+          ? ValidationResult._ok(<Serialized>[result.value as Serialized])
+          : ValidationResult._failure(result.errors);
     }
 
     var out = <Serialized>[];

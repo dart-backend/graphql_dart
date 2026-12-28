@@ -143,6 +143,35 @@ void main() {
     );
   });
 
+  test('an ID takes an integer, and a list a single value', () async {
+    var input = inputObjectType(
+      'In',
+      inputFields: [
+        inputField('id', graphQLId),
+        inputField('tags', listOf(graphQLString)),
+      ],
+    );
+    Future<dynamic> echoed(GraphQLType type, String text, [Object? value]) =>
+        run(
+          [echo(GraphQLFieldInput('v', type))],
+          text,
+          variables: {'v': ?value},
+        );
+
+    expect(await echoed(graphQLId, '{ echo(v: 1) }'), {'echo': '{v: 1}'});
+    expect(await echoed(graphQLId, r'query ($v: ID) { echo(v: $v) }', 1), {
+      'echo': '{v: 1}',
+    });
+    var tags = listOf(graphQLString);
+    expect(await echoed(tags, '{ echo(v: "a") }'), {'echo': '{v: [a]}'});
+    expect(await echoed(tags, r'query ($v: [String]) { echo(v: $v) }', 'a'), {
+      'echo': '{v: [a]}',
+    });
+    expect(await echoed(input, '{ echo(v: {id: 1, tags: "a"}) }'), {
+      'echo': '{v: {id: 1, tags: [a]}}',
+    });
+  });
+
   group('variables within a literal', () {
     var color = enumType<_Color>('Color', {'RED': _Color.red});
     var input = inputObjectType(

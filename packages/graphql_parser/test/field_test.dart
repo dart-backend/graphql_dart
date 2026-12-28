@@ -27,7 +27,7 @@ void main() {
   });
 
   test('arguments', () {
-    expect('()', isArgumentList([]));
+    expect('', isArgumentList([]));
     expect(r'(a: 2)', isArgumentList([isArgument('a', 2)]));
     expect(
       r'(a: 2, b: $c)',

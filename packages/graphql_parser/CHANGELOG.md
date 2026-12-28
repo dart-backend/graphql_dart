@@ -2,6 +2,10 @@
 
 ## 9.0.0
 
+### Breaking changes in 9.0.0
+
+* **Breaking:** An empty selection set `{ }`, argument list `()` or list of variable definitions `()` is a syntax error, as in the specification.
+
 ### New in 9.0.0
 
 * Requires Dart 3.14 or later.

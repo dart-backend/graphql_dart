@@ -52,6 +52,44 @@ void main() {
     expect(typeType.validate('@root', 'POISON').successful, false);
   });
 
+  group('input coercion', () {
+    test('an ID accepts an integer', () {
+      expect(graphQLId.validate('id', 1).value, '1');
+      expect(graphQLId.validate('id', 'a').value, 'a');
+      for (var bad in [1.5, true]) {
+        expect(graphQLId.validate('id', bad).successful, isFalse);
+      }
+      expect(graphQLString.validate('s', 1).successful, isFalse);
+    });
+
+    test('a list accepts a single value', () {
+      expect(listOf(graphQLInt).validate('n', 1).value, [1]);
+      expect(listOf(listOf(graphQLInt)).validate('n', 1).value, [
+        [1],
+      ]);
+      expect(listOf(graphQLInt.nonNullable()).validate('n', 1).value, [1]);
+      expect(listOf(graphQLInt).validate('n', 'a').successful, isFalse);
+      expect(listOf(graphQLInt).validate('n', null).successful, isFalse);
+    });
+
+    test('does not apply to output, which tells union types apart', () {
+      var many = objectType(
+        'Many',
+        fields: [field('tags', listOf(graphQLString))],
+      );
+      var id = objectType('Id', fields: [field('id', graphQLId)]);
+      expect(many.validate('x', {'tags': 'a'}).successful, isFalse);
+      expect(
+        many.validate('x', {
+          'tags': ['a'],
+        }).successful,
+        isTrue,
+      );
+      expect(id.validate('x', {'id': 1}).successful, isFalse);
+      expect(id.validate('x', {'id': '1'}).successful, isTrue);
+    });
+  });
+
   group('union type', () {
     var digimonType = objectType(
       'Digimon',
@@ -105,7 +143,7 @@ void main() {
     void expectFailure(GraphQLType type, Object? input) =>
         expect(type.validate('x', input).successful, false);
 
-    test('list', () => expectFailure(listOf(graphQLId), 'abc'));
+    test('list', () => expectFailure(listOf(graphQLId), true));
     test('object', () => expectFailure(pokemonType, 5));
     test('input object', () {
       expectFailure(

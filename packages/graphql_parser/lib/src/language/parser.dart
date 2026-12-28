@@ -253,10 +253,14 @@ class Parser {
   }
 
   /// Parses a selection set, in braces, or returns `null`.
+  ///
+  /// An empty one is an error, but is returned, so that it is not also reported
+  /// as missing.
   SelectionSetContext? parseSelectionSet() {
     if (next(TokenType.LBRACE) && current != null) {
       var LBRACE = current!;
       var selections = <SelectionContext>[];
+      var errorsBefore = errors.length;
       var selection = parseSelection();
 
       while (selection != null) {
@@ -265,6 +269,11 @@ class Parser {
       }
 
       if (next(TokenType.RBRACE)) {
+        if (selections.isEmpty && errors.length == errorsBefore) {
+          errors.add(
+            SyntaxError('A selection set cannot be empty.', LBRACE.span),
+          );
+        }
         return SelectionSetContext(LBRACE, current)
           ..selections.addAll(selections);
       } else {
@@ -337,6 +346,7 @@ class Parser {
     if (next(TokenType.LPAREN) && current != null) {
       var LPAREN = current!;
       var defs = <VariableDefinitionContext>[];
+      var errorsBefore = errors.length;
       var def = parseVariableDefinition();
 
       while (def != null) {
@@ -345,6 +355,11 @@ class Parser {
       }
 
       if (next(TokenType.RPAREN)) {
+        if (defs.isEmpty && errors.length == errorsBefore) {
+          errors.add(
+            SyntaxError('Variable definitions cannot be empty.', LPAREN.span),
+          );
+        }
         return VariableDefinitionsContext(LPAREN, current)
           ..variableDefinitions.addAll(defs);
       } else {
@@ -505,6 +520,7 @@ class Parser {
     if (next(TokenType.LPAREN) && current != null) {
       var LPAREN = current!;
       var out = <ArgumentContext>[];
+      var errorsBefore = errors.length;
       var arg = parseArgument();
 
       while (arg != null) {
@@ -513,6 +529,12 @@ class Parser {
       }
 
       if (next(TokenType.RPAREN)) {
+        if (out.isEmpty && errors.length == errorsBefore) {
+          errors.add(
+            SyntaxError('An argument list cannot be empty.', LPAREN.span),
+          );
+          return null;
+        }
         return out;
       } else {
         errors.add(SyntaxError('Missing ")" in argument list.', LPAREN.span));

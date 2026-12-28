@@ -20,6 +20,7 @@
 * **Fragments:** `... on Dog` no longer applies to another type that has all of Dog's fields.
 * **Unions and interfaces:** Resolvers can return model objects, told apart by the new `isTypeOf` of `graphql_schema2` 9.0.0.
 * **Variables:** Enum and `Date` variables work within an input object or list, as in `{color: $c}`.
+* **Arguments:** An `ID` accepts an integer, and a list a single value, with `graphql_schema2` 9.0.0.
 * **Arguments:** A literal `null` is accepted for a nullable argument.
 * **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.
 * **`@jsonpath`:** A path can go through a non-null object field.
