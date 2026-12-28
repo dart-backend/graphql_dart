@@ -11,7 +11,7 @@ Executes GraphQL queries, mutations and subscriptions against a schema of [`pack
 
 ```yaml
 dependencies:
-  graphql_schema2: ^8.0.0
+  graphql_schema2: ^9.0.0
   graphql_server2: ^9.0.0
 ```
 

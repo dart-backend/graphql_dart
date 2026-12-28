@@ -4,7 +4,7 @@
 
 ### New in 10.1.0
 
-* Requires Dart 3.14 or later.
+* Requires Dart 3.14 or later, and `graphql_parser2` and `graphql_schema2` 9.0.0.
 * `graphQLHttp` has `requirePreflight`, to turn off the check of `multipart/form-data` requests below.
 
 ### Fixes in 10.1.0

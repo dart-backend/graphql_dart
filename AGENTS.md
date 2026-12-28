@@ -16,11 +16,11 @@ Directory names differ from published package names; most published names carry 
 
 | Directory | Package | Version | Role |
 |---|---|---|---|
-| `packages/graphql_parser` | `graphql_parser2` | 8.1.0 | Lexer + recursive-descent parser; GraphQL AST (`*Context` classes) |
-| `packages/graphql_schema` | `graphql_schema2` | 8.1.0 | Type system: scalars, object/input/enum/union types, schema, validation, annotations |
+| `packages/graphql_parser` | `graphql_parser2` | 9.0.0 | Lexer + recursive-descent parser; GraphQL AST (`*Context` classes) |
+| `packages/graphql_schema` | `graphql_schema2` | 9.0.0 | Type system: scalars, object/input/enum/union types, schema, validation, annotations |
 | `packages/graphql_server` | `graphql_server2` | 9.1.0 | Execution engine (`GraphQL` class), introspection, Apollo `subscriptions-transport-ws` |
-| `packages/graphql_generator` | `graphql_generator2` | 8.1.0 | `build_runner` builder: Dart classes → `GraphQLObjectType`s |
-| `packages/graphql_data_loader` | `graphql_data_loader2` | 8.1.0 | Port of JS `graphql/dataloader` (batching + caching); no runtime deps |
+| `packages/graphql_generator` | `graphql_generator2` | 9.0.0 | `build_runner` builder: Dart classes → `GraphQLObjectType`s |
+| `packages/graphql_data_loader` | `graphql_data_loader2` | 9.0.0 | Port of JS `graphql/dataloader` (batching + caching); no runtime deps |
 | `packages/angel_graphql` | `angel3_graphql` | 10.1.0 | Angel3 integration: HTTP handler, WebSocket handler, GraphiQL, service resolvers |
 
 ### Dependency graph
@@ -83,8 +83,8 @@ Generator usage: annotate a class with `@graphQLClass` (optionally `@GraphQLDocu
 ## Conventions
 
 - Each package uses `resolution: workspace`; don't add per-package lockfiles or `dependency_overrides` for sibling packages, since the workspace already links them.
-- Inter-package constraints use caret versions (`graphql_schema2: ^8.0.0`). When bumping a package's major version, update dependents' constraints and the root workspace together.
-- Version scheme: `graphql_parser2`, `graphql_schema2` and `graphql_generator2` are on 8.x, `graphql_server2` on 9.x and `graphql_data_loader2` on 8.x; `angel3_graphql` tracks Angel3 on 10.x.
+- Inter-package constraints use caret versions (`graphql_schema2: ^9.0.0`). When bumping a package's major version, update dependents' constraints and the root workspace together.
+- Version scheme: the `graphql_*` packages are on 9.x; `angel3_graphql` tracks Angel3 on 10.x.
 - Null safety throughout; prefer explicit types on public APIs.
 - Public API is exported from each package's top-level `lib/<package_name>.dart`; implementation lives in `lib/src/`.
 

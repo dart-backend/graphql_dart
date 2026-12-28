@@ -1,8 +1,8 @@
 # Change Log
 
-## 8.1.0
+## 9.0.0
 
-### New in 8.1.0
+### New in 9.0.0
 
 * Requires Dart 3.14 or later.
 * The whole public API is documented.

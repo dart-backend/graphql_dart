@@ -25,7 +25,7 @@ To execute queries against a schema, use [`package:graphql_server2`](https://pub
 
 ```yaml
 dependencies:
-  graphql_schema2: ^8.0.0
+  graphql_schema2: ^9.0.0
 ```
 
 ## Usage

@@ -1,13 +1,17 @@
 # Change Log
 
-## 8.1.0
+## 9.0.0
 
-### New in 8.1.0
+### Breaking changes in 9.0.0
 
-* Requires Dart 3.14 or later, `build` 5.0.0 and `graphql_schema2` 8.1.0.
+* **Breaking:** Requires `build` 5.0.0 and `graphql_schema2` 9.0.0.
+
+### New in 9.0.0
+
+* Requires Dart 3.14 or later.
 * Generated types have an `isTypeOf`, so model objects work in unions and interfaces. Run the generator again to get it.
 
-### Fixes in 8.1.0
+### Fixes in 9.0.0
 
 * **Descriptions:** Backslashes in a doc comment or deprecation message are kept, where they were lost or did not compile, and blank lines no longer show as `///`.
 

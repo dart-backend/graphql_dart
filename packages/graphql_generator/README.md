@@ -14,11 +14,11 @@ It replaces `convertDartType`, which was removed from `package:graphql_server2` 
 
 ```yaml
 dependencies:
-  graphql_schema2: ^8.0.0
+  graphql_schema2: ^9.0.0
 
 dev_dependencies:
   build_runner: ^2.7.0
-  graphql_generator2: ^8.0.0
+  graphql_generator2: ^9.0.0
 ```
 
 ## Usage

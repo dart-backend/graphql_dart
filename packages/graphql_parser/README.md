@@ -16,7 +16,7 @@ Add `graphql_parser2` as a dependency in your `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  graphql_parser2: ^8.0.0
+  graphql_parser2: ^9.0.0
 ```
 
 ## Usage

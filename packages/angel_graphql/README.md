@@ -27,13 +27,13 @@ dependencies:
   angel3_framework: ^10.0.0
   angel3_graphql: ^10.0.0
   angel3_serialize: ^10.0.0
-  graphql_schema2: ^8.0.0
+  graphql_schema2: ^9.0.0
   graphql_server2: ^9.0.0
 
 dev_dependencies:
   angel3_serialize_generator: ^10.0.0
   build_runner: ^2.7.0
-  graphql_generator2: ^8.0.0
+  graphql_generator2: ^9.0.0
 ```
 
 The generators are needed only to generate GraphQL types from your models, as below.

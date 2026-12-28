@@ -16,7 +16,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  graphql_data_loader2: ^8.0.0
+  graphql_data_loader2: ^9.0.0
 ```
 
 ## Usage

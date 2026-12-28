@@ -18,11 +18,11 @@ This monorepo holds several packages, each with its own documentation and exampl
 
 | Package | Version | Description |
 |---|---|---|
-| [`graphql_parser2`](packages/graphql_parser) | 8.1.0 | A recursive descent parser of the GraphQL language. |
-| [`graphql_schema2`](packages/graphql_schema) | 8.1.0 | GraphQL's type system: scalars, objects, interfaces, unions, enums, input objects, and custom scalars. |
+| [`graphql_parser2`](packages/graphql_parser) | 9.0.0 | A recursive descent parser of the GraphQL language. |
+| [`graphql_schema2`](packages/graphql_schema) | 9.0.0 | GraphQL's type system: scalars, objects, interfaces, unions, enums, input objects, and custom scalars. |
 | [`graphql_server2`](packages/graphql_server) | 9.1.0 | Executes queries, mutations and subscriptions, with introspection. Serves subscriptions over WebSockets with both the `graphql-transport-ws` protocol of current clients and Apollo's older `subscriptions-transport-ws`. Depends on no framework. |
-| [`graphql_generator2`](packages/graphql_generator) | 8.1.0 | Generates `graphql_schema2` types, with resolvers, from Dart classes and `angel3_serialize` models. |
-| [`graphql_data_loader2`](packages/graphql_data_loader) | 8.1.0 | Batches and caches lookups: a Dart port of [`graphql/dataloader`](https://github.com/graphql/dataloader). |
+| [`graphql_generator2`](packages/graphql_generator) | 9.0.0 | Generates `graphql_schema2` types, with resolvers, from Dart classes and `angel3_serialize` models. |
+| [`graphql_data_loader2`](packages/graphql_data_loader) | 9.0.0 | Batches and caches lookups: a Dart port of [`graphql/dataloader`](https://github.com/graphql/dataloader). |
 | [`angel3_graphql`](packages/angel_graphql) | 10.1.0 | Serves GraphQL with Angel3 over HTTP (including file uploads) and WebSockets, with GraphiQL, and resolvers backed by Angel services. |
 
 ## Quick start
