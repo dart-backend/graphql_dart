@@ -5,9 +5,11 @@
 ### New in 10.1.0
 
 * Requires Dart 3.14 or later.
+* `graphQLHttp` has `requirePreflight`, to turn off the check of `multipart/form-data` requests below.
 
 ### Fixes in 10.1.0
 
+* **Security:** A `multipart/form-data` request, such as a file upload, must have a `GraphQL-Require-Preflight` or `Apollo-Require-Preflight` header, as other sites can make a browser send one without. **Upload clients must add it**; see the README.
 * **Security:** `graphQLHttp` no longer runs mutations of GET requests, which other sites can make a browser send. It answers with status 405; send mutations by POST.
 * **Security:** Requires `graphql_server2` 9.1.0, where a request can no longer read the server's `$__requestctx` and `$__responsectx` as variables.
 * **Services:** With a custom `idField`, the id is no longer also part of the service's query.

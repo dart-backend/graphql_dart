@@ -14,6 +14,7 @@ void main() {
   late Uri uri;
   late HttpClient client;
   late int added;
+  late int status;
 
   setUp(() async {
     added = 0;
@@ -60,6 +61,7 @@ void main() {
     );
     var app = Angel();
     app.all('/graphql', graphQLHttp(graphQL));
+    app.all('/open', graphQLHttp(graphQL, requirePreflight: false));
     http = AngelHttp(app);
     var server = await http.startServer('127.0.0.1', 0);
     uri = Uri.parse('http://127.0.0.1:${server.port}/graphql');
@@ -74,6 +76,7 @@ void main() {
   Future<Object?> send(HttpClientRequest request, [String? body]) async {
     if (body != null) request.write(body);
     var response = await request.close();
+    status = response.statusCode;
     return json.decode(await response.transform(utf8.decoder).join());
   }
 
@@ -173,8 +176,10 @@ void main() {
     Future<Object?> postMultipart(
       Map<String, dynamic> operations,
       Map<String, List<String>> map,
-      Map<String, String> files,
-    ) async {
+      Map<String, String> files, {
+      String path = '/graphql',
+      Map<String, String> headers = const {'GraphQL-Require-Preflight': '1'},
+    }) async {
       const boundary = 'graphql-boundary';
       var body = StringBuffer();
       void part(String name, String content, {String? filename}) {
@@ -194,7 +199,8 @@ void main() {
       }
       body.write('--$boundary--\r\n');
 
-      var request = await client.postUrl(uri);
+      var request = await client.postUrl(uri.replace(path: path));
+      headers.forEach(request.headers.set);
       request.headers.contentType = ContentType(
         'multipart',
         'form-data',
@@ -202,6 +208,40 @@ void main() {
       );
       return send(request, body.toString());
     }
+
+    test('needs a header that a form of another site cannot send', () async {
+      const mutation = {'query': 'mutation { add }'};
+      for (var headers in [
+        <String, String>{},
+        {'GraphQL-Require-Preflight': ''},
+      ]) {
+        expect(await postMultipart(mutation, {}, {}, headers: headers), {
+          'errors': [
+            containsPair('message', contains('GraphQL-Require-Preflight')),
+          ],
+        });
+        expect(status, 400);
+      }
+      expect(added, 0);
+
+      const done = {
+        'data': {'add': 'added'},
+      };
+      expect(
+        await postMultipart(
+          mutation,
+          {},
+          {},
+          headers: {'Apollo-Require-Preflight': 'true'},
+        ),
+        done,
+      );
+      expect(
+        await postMultipart(mutation, {}, {}, path: '/open', headers: {}),
+        done,
+      );
+      expect(added, 2);
+    });
 
     test('puts a file in its variables', () async {
       expect(

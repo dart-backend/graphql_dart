@@ -235,6 +235,14 @@ map:        {"0": ["variables.file"]}
 
 A file can also go in a list, as `variables.files.0`, or a nested input object.
 
+The request must have a `GraphQL-Require-Preflight` header, or `Apollo-Require-Preflight`, of any non-empty value. Another site can make a browser send a form with your user's cookies, but not with this header, so this prevents cross-site request forgery. Set it in your client, for example with `apollo-upload-client`:
+
+```js
+createUploadLink({ uri: '/graphql', headers: { 'GraphQL-Require-Preflight': 'true' } })
+```
+
+If your client is on another origin, allow the header in your CORS configuration, for the origins you trust only. If your users are not authenticated by cookies, you can turn the check off with `graphQLHttp(graphQL, requirePreflight: false)`.
+
 ## Generating Types
 
 [`package:graphql_generator2`](https://pub.dev/packages/graphql_generator2) generates a GraphQL type for each `@graphQLClass` model, as `todoGraphQLType` for `TodoEntity` above. With [`package:angel3_serialize_generator`](https://pub.dev/packages/angel3_serialize_generator), `dart run build_runner build` generates both the `Todo` model and `todoGraphQLType`.

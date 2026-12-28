@@ -23,6 +23,14 @@ final Validator graphQlPostBody = Validator({
 
 final RegExp _num = RegExp(r'^[0-9]+$');
 
+/// The headers that show that a browser asked the server, by a CORS preflight,
+/// before it sent a request of another site.
+const _preflightHeaders = [
+  'GraphQL-Require-Preflight',
+  // As Apollo Server names it, so clients set up for that work.
+  'Apollo-Require-Preflight',
+];
+
 /// Puts [file] at [path], such as `variables.files.0`, of the multipart
 /// request's [variables], replacing the `null` there.
 void _setFile(Map<String, dynamic> variables, Object? path, UploadedFile file) {
@@ -72,10 +80,18 @@ void _setFile(Map<String, dynamic> variables, Object? path, UploadedFile file) {
 ///
 /// A GET request cannot run a mutation, and is answered with status 405:
 /// other sites can make a browser send one.
+///
+/// So can they a `multipart/form-data` request, by a form, so one must have a
+/// `GraphQL-Require-Preflight` or `Apollo-Require-Preflight` header, of any
+/// value but an empty one, which a form cannot send; otherwise it is answered
+/// with status 400. Set [requirePreflight] to `false` to accept requests
+/// without it, if clients are not authenticated by cookies or anything else
+/// that browsers send by themselves.
 RequestHandler graphQLHttp(
   GraphQL graphQL, {
   Function(RequestContext, ResponseContext, Stream<Map<String, dynamic>>)?
   onSubscription,
+  bool requirePreflight = true,
 }) {
   return (req, res) async {
     var globalVariables = <String, dynamic>{
@@ -211,6 +227,9 @@ RequestHandler graphQLHttp(
       return await executeMap(operation, variables: variables);
     }
 
+    bool hasHeader(String name) =>
+        req.headers!.value(name)?.trim().isNotEmpty ?? false;
+
     try {
       if (req.method == 'GET') {
         if (await validateQuery(graphQlPostBody)(req, res) as bool) {
@@ -232,6 +251,14 @@ RequestHandler graphQLHttp(
           }
         } else if (req.headers!.contentType?.mimeType ==
             'multipart/form-data') {
+          if (requirePreflight && !_preflightHeaders.any(hasHeader)) {
+            res.statusCode = HttpStatus.badRequest;
+            throw AngelHttpException.badRequest(
+              message:
+                  'A multipart/form-data request must have a non-empty '
+                  '"GraphQL-Require-Preflight" header.',
+            );
+          }
           return await executeMultipart();
         } else {
           throw AngelHttpException.badRequest();
