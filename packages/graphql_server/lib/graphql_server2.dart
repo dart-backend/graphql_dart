@@ -56,6 +56,19 @@ class JsonPathArgument {
   }
 }
 
+/// The variables of a running operation.
+class _Variables {
+  /// Their declared types.
+  final types = <String, TypeContext>{};
+
+  /// The values the client gave, or the defaults, before conversion.
+  final given = <String, dynamic>{};
+
+  /// As [given], but a `@jsonpath` variable is its [JsonPathArgument] until its
+  /// value is read.
+  final inputs = <String, dynamic>{};
+}
+
 /// A Dart implementation of a GraphQL server.
 class GraphQL {
   /// Any custom types to include in introspection information.
@@ -68,9 +81,9 @@ class GraphQL {
 
   GraphQLSchema _schema;
 
-  /// The declared type of each variable, by the map of their values that
+  /// What is known of the variables whose values are a map that
   /// [coerceVariableValues] returned.
-  static final _variableTypes = Expando<Map<String, TypeContext>>();
+  static final _variables = Expando<_Variables>();
 
   /// Creates a server of [schema].
   ///
@@ -226,6 +239,7 @@ class GraphQL {
     Map<String, dynamic> globalVariables = const <String, dynamic>{},
   }) async {
     var operation = getOperation(document, operationName);
+    _checkFragmentCycles(document);
     var coercedVariableValues = coerceVariableValues(
       schema,
       operation,
@@ -258,6 +272,47 @@ class GraphQL {
         initialValue,
         globalVariables,
       );
+    }
+  }
+
+  /// Throws if a fragment of [document] spreads itself, directly or through
+  /// others: on data that refers back to itself, it would never end.
+  void _checkFragmentCycles(DocumentContext document) {
+    var fragments = <String?, FragmentDefinitionContext>{};
+    for (var f in document.definitions.whereType<FragmentDefinitionContext>()) {
+      fragments.putIfAbsent(f.name, () => f);
+    }
+    var open = <String?>{}, checked = <String?>{};
+
+    void check(SelectionSetContext? selectionSet) {
+      for (var selection in selectionSet?.selections ?? const []) {
+        check(selection.field?.selectionSet);
+        check(selection.inlineFragment?.selectionSet);
+
+        var spread = selection.fragmentSpread;
+        var fragment = fragments[spread?.name];
+        if (spread == null || fragment == null) continue;
+        var name = fragment.name;
+        if (open.contains(name)) {
+          throw GraphQLException.fromSourceSpan(
+            'Cannot spread fragment "$name" within itself.',
+            spread.span!,
+          );
+        }
+        if (checked.contains(name)) continue;
+        open.add(name);
+        check(fragment.selectionSet);
+        open.remove(name);
+        checked.add(name);
+      }
+    }
+
+    for (var name in fragments.keys) {
+      if (checked.contains(name)) continue;
+      open.add(name);
+      check(fragments[name]!.selectionSet);
+      open.remove(name);
+      checked.add(name);
     }
   }
 
@@ -296,6 +351,7 @@ class GraphQL {
     Map<String, dynamic> variableValues,
   ) {
     var coercedValues = <String, dynamic>{};
+    var variables = _variables[coercedValues] = _Variables();
     var variableDefinitions =
         operation.variableDefinitions?.variableDefinitions ?? [];
 
@@ -335,12 +391,11 @@ class GraphQL {
       }
 
       coercedValues[variableName] = toSet;
+      variables.types[variableName] = variableType;
+      variables.given[variableName] = value;
+      variables.inputs[variableName] = jp == null ? value : toSet;
     }
 
-    _variableTypes[coercedValues] = {
-      for (var definition in variableDefinitions)
-        definition.variable.name: definition.type,
-    };
     return coercedValues;
   }
 
@@ -711,6 +766,9 @@ class GraphQL {
         argument.complete(
           value == null ? null : _coerceVariable(argument.definition, value),
         );
+        final name = argument.definition.variable.name;
+        final variables = _variables[argument.variableValues];
+        variables?.inputs[name] = value ?? variables.given[name];
       }
     }
 
@@ -782,7 +840,7 @@ class GraphQL {
 
       final value = argumentValue?.value;
       if (value is VariableContext) {
-        final declared = _variableTypes[variableValues]?[value.name];
+        final declared = _variables[variableValues]?.types[value.name];
         if (declared != null && !_variableFits(declared, argumentType)) {
           throw GraphQLException.fromSourceSpan(
             'Variable "\$${value.name}" of type "${declared.span.text}" cannot '
@@ -847,8 +905,11 @@ class GraphQL {
           continue;
         }
       } else {
+        // Variables within a list or input object are validated with it, so
+        // they are taken as given, not as the Dart values they convert to.
         final inputValue = argumentValue.value.computeValue(
-          variableValues as Map<String, dynamic>,
+          _variables[variableValues]?.inputs ??
+              variableValues as Map<String, dynamic>,
         );
 
         // An explicit null is a value of any nullable type.
@@ -1063,6 +1124,9 @@ class GraphQL {
   }
 
   /// The object type of [result], among those of the interface or union [type].
+  ///
+  /// It is the first whose [GraphQLObjectType.isTypeOf] accepts [result];
+  /// failing that, the one that a [Map] is valid against.
   GraphQLObjectType resolveAbstractType(
     String? fieldName,
     GraphQLType type,
@@ -1082,15 +1146,25 @@ class GraphQL {
       throw ArgumentError();
     }
 
+    for (var t in possibleTypes) {
+      if (t.isTypeOf?.call(result) ?? false) return t;
+    }
+
+    if (result is! Map) {
+      if (possibleTypes.length == 1) return possibleTypes.single;
+      throw GraphQLException.fromMessage(
+        'Cannot tell which type of "${type.name}" a ${result.runtimeType} is, '
+        'for field "$fieldName". Return a Map, or give the possible types an '
+        'isTypeOf callback.',
+      );
+    }
+
     final errors = <GraphQLExceptionError>[];
     final types = [];
 
     for (var t in possibleTypes) {
       try {
-        var validation = t.validate(
-          fieldName!,
-          foldToStringDynamic(result as Map?),
-        );
+        var validation = t.validate(fieldName!, foldToStringDynamic(result));
 
         if (validation.successful) {
           types.add(t);
@@ -1287,8 +1361,16 @@ class GraphQL {
       parent: parentType ?? objectType,
     );
     if (type is GraphQLObjectType && !type.isInterface) {
+      if (!objectType!.isInterface) {
+        // Compared by name, as introspection extends a copy of the query type.
+        return (type.name == objectType.name &&
+                type.polymorphicName == objectType.polymorphicName) ||
+            objectType.isImplementationOf(type);
+      }
+      // The object fits several types of the interface, so it is not known
+      // which it is: the fragment applies if its fields can be read.
       for (var field in type.fields) {
-        if (!objectType!.fields.any((f) => f.name == field.name)) return false;
+        if (!objectType.fields.any((f) => f.name == field.name)) return false;
       }
       return true;
     } else if (type is GraphQLObjectType && type.isInterface) {

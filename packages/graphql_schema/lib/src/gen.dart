@@ -9,12 +9,14 @@ GraphQLObjectType objectType(
   Iterable<GraphQLObjectType> interfaces = const [],
   Iterable<GraphQLObjectType> subs = const [],
   String? polymorphicName,
+  bool Function(Object? value)? isTypeOf,
 }) {
   var obj = GraphQLObjectType(
     name,
     description,
     isInterface: isInterface,
     polymorphicName: polymorphicName,
+    isTypeOf: isTypeOf,
   )..fields.addAll(fields);
 
   if (interfaces.isNotEmpty == true) {

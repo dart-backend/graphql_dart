@@ -6,6 +6,7 @@
 
 * Requires Dart 3.14 or later.
 * The whole public API is documented.
+* `GraphQLObjectType` and `objectType` have `isTypeOf`, which tells the types of a union or interface apart when resolvers return model objects.
 
 ### Fixes in 8.1.0
 

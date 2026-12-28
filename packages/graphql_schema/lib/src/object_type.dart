@@ -24,6 +24,13 @@ class GraphQLObjectType
   /// In GraphQL, the parent class is *aware* of all the [possibleTypes] that can implement it.
   final bool isInterface;
 
+  /// Whether a value that a resolver returned is an object of this type.
+  ///
+  /// It tells the types of a union or interface apart when resolvers return
+  /// model objects, as in `isTypeOf: (obj) => obj is Dog`. A [Map] it does not
+  /// accept is still matched by its fields.
+  final bool Function(Object? value)? isTypeOf;
+
   final List<GraphQLObjectType> _interfaces = [];
 
   final List<GraphQLObjectType> _possibleTypes = [];
@@ -42,6 +49,7 @@ class GraphQLObjectType
     this.description, {
     this.isInterface = false,
     this.polymorphicName,
+    this.isTypeOf,
   });
 
   /// The input type [coerceToInputObject] built for this type, set before its

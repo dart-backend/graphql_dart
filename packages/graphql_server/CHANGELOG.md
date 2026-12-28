@@ -15,7 +15,10 @@
 * **Variables:** Default values and values read by `@jsonpath` are validated and converted, as given ones are.
 * **Execution:** A field selected more than once, as in `{ me { id } me { name } }`, is resolved once, where its resolver ran once per selection, repeating mutations.
 * **Lists:** Several invalid items in a list are one failed request, where the errors after the first were uncaught, and could end the server.
-* **Fragments:** Fragments that spread each other no longer overflow the stack.
+* **Security:** A fragment that spreads itself, directly or through others, is rejected, where it could overflow the stack or never end.
+* **Fragments:** `... on Dog` no longer applies to another type that has all of Dog's fields.
+* **Unions and interfaces:** Resolvers can return model objects, told apart by the new `isTypeOf` of `graphql_schema2` 8.1.0.
+* **Variables:** Enum and `Date` variables work within an input object or list, as in `{color: $c}`.
 * **Arguments:** A literal `null` is accepted for a nullable argument.
 * **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.
 * **`@jsonpath`:** A path can go through a non-null object field.

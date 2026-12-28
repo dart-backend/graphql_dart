@@ -10,7 +10,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  graphql_schema2: ^8.0.0
+  graphql_schema2: ^8.1.0
   graphql_parser2: ^8.0.0
   collection: ^1.17.0
   recase: ^4.1.0

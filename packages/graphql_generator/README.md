@@ -53,6 +53,7 @@ This generates `todoItemGraphQLType`, a `GraphQLObjectType` with a field for eac
 final GraphQLObjectType todoItemGraphQLType = objectType(
   'TodoItem',
   isInterface: false,
+  isTypeOf: (obj) => obj is TodoItem,
   interfaces: [],
   fields: [
     field<dynamic, dynamic>(

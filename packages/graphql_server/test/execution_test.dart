@@ -6,6 +6,19 @@ import 'package:test/test.dart';
 
 enum _Color { red }
 
+class _Pet {
+  _Pet(this.name);
+  final String name;
+}
+
+class _Dog extends _Pet {
+  _Dog(super.name);
+}
+
+class _Cat extends _Pet {
+  _Cat(super.name);
+}
+
 void main() {
   final itemType = objectType(
     'Item',
@@ -78,14 +91,215 @@ void main() {
     expect(uncaught, isEmpty);
   });
 
-  test('fragments that spread each other end', () async {
-    var result = await run(
-      [field('a', graphQLString, resolve: (_, _) => 'a')],
-      '{ ...F } '
-      'fragment F on Query { a ...G } '
-      'fragment G on Query { ... { ...F } }',
+  test('a fragment that spreads itself is rejected', () async {
+    var node = objectType('Node');
+    node.fields.add(field('self', node));
+    var data = <String, dynamic>{};
+    data['self'] = data;
+    var calls = 0;
+    Future<dynamic> query(String text) => run([
+      field(
+        'node',
+        node,
+        resolve: (_, _) {
+          calls++;
+          return data;
+        },
+      ),
+    ], text);
+
+    for (var text in [
+      '{ node { ...F } } fragment F on Node { self { ...F } }',
+      '{ node { ...F } } fragment F on Node { ...G } '
+          'fragment G on Node { ... { self { ...F } } }',
+    ]) {
+      await expectLater(
+        query(text),
+        throwsA(
+          isA<GraphQLException>().having(
+            (e) => e.errors.single.message,
+            'message',
+            'Cannot spread fragment "F" within itself.',
+          ),
+        ),
+      );
+    }
+    expect(calls, 0);
+
+    // A fragment spread twice, but not within itself, is fine.
+    expect(
+      await query(
+        '{ node { ...F self { ...F } } } '
+        'fragment F on Node { self { __typename } }',
+      ),
+      {
+        'node': {
+          'self': {
+            '__typename': 'Node',
+            'self': {'__typename': 'Node'},
+          },
+        },
+      },
     );
-    expect(result, {'a': 'a'});
+  });
+
+  group('variables within a literal', () {
+    var color = enumType<_Color>('Color', {'RED': _Color.red});
+    var input = inputObjectType(
+      'In',
+      inputFields: [
+        inputField('c', color),
+        inputField('d', graphQLDate),
+        inputField('cs', listOf(color)),
+      ],
+    );
+
+    test('are converted once', () async {
+      expect(
+        await run(
+          [echo(GraphQLFieldInput('i', input))],
+          r'query ($c: Color, $d: Date, $e: Color = RED) '
+          r'{ echo(i: {c: $c, d: $d, cs: [$c, $e]}) }',
+          variables: {'c': 'RED', 'd': '2020-01-01'},
+        ),
+        {
+          'echo':
+              '{i: {c: _Color.red, d: 2020-01-01 00:00:00.000, '
+              'cs: [_Color.red, _Color.red]}}',
+        },
+      );
+    });
+
+    test('can be an input object', () async {
+      var outer = inputObjectType('Out', inputFields: [inputField('i', input)]);
+      expect(
+        await run(
+          [echo(GraphQLFieldInput('o', outer))],
+          r'query ($i: In) { echo(o: {i: $i}) }',
+          variables: {
+            'i': {'c': 'RED'},
+          },
+        ),
+        {'echo': '{o: {i: {c: _Color.red}}}'},
+      );
+    });
+
+    test('are still validated', () {
+      expect(
+        run(
+          [echo(GraphQLFieldInput('i', input))],
+          r'query ($n: Int) { echo(i: {c: $n}) }',
+          variables: {'n': 1},
+        ),
+        throwsA(isA<GraphQLException>()),
+      );
+    });
+
+    test('are read by @jsonpath', () async {
+      expect(
+        await run([
+          field('d', graphQLDate, resolve: (_, _) => DateTime(2020)),
+          echo(GraphQLFieldInput('i', input)),
+        ], r'query ($d: Date @jsonpath(path: "$.d")) { d echo(i: {d: $d}) }'),
+        containsPair('echo', '{i: {d: 2020-01-01 00:00:00.000}}'),
+      );
+    });
+  });
+
+  group('abstract types', () {
+    GraphQLObjectField name() => field<dynamic, dynamic>(
+      'name',
+      graphQLString,
+      resolve: (obj, _) => (obj as _Pet).name,
+    );
+    final named = objectType(
+      'Named',
+      isInterface: true,
+      fields: [field('name', graphQLString)],
+    );
+    final dog = objectType(
+      'Dog',
+      interfaces: [named],
+      isTypeOf: (obj) => obj is _Dog,
+      fields: [name()],
+    );
+    final cat = objectType(
+      'Cat',
+      interfaces: [named],
+      isTypeOf: (obj) => obj is _Cat,
+      fields: [
+        name(),
+        field('lives', graphQLInt, resolve: (_, _) => 9),
+      ],
+    );
+    final union = GraphQLUnionType('Pet', [dog, cat]);
+
+    const text =
+        '{ pets { __typename ... on Dog { dog: name } '
+        '... on Cat { cat: name } ...N } } fragment N on Named { name }';
+
+    for (var type in [union, named]) {
+      test('take model objects, for ${type.name}', () async {
+        expect(
+          await run([
+            field<dynamic, dynamic>(
+              'pets',
+              listOf<dynamic, dynamic>(type),
+              resolve: (_, _) => [_Dog('Rex'), _Cat('Tom')],
+            ),
+          ], text),
+          {
+            'pets': [
+              {'__typename': 'Dog', 'dog': 'Rex', 'name': 'Rex'},
+              {'__typename': 'Cat', 'cat': 'Tom', 'name': 'Tom'},
+            ],
+          },
+        );
+      });
+
+      test('take maps, for ${type.name}', () async {
+        expect(
+          await run([
+            field<dynamic, dynamic>(
+              'pets',
+              listOf<dynamic, dynamic>(type),
+              resolve: (_, _) => [
+                {'name': 'Tom', 'lives': 9},
+              ],
+            ),
+          ], text),
+          {
+            'pets': [
+              {'__typename': 'Cat', 'cat': 'Tom', 'name': 'Tom'},
+            ],
+          },
+        );
+      });
+    }
+
+    test('name an object of no known type in an error', () {
+      expect(
+        run([
+          field<dynamic, dynamic>('pets', union, resolve: (_, _) => _Pet('?')),
+        ], '{ pets { __typename } }'),
+        throwsA(
+          isA<GraphQLException>().having(
+            (e) => e.errors.single.message,
+            'message',
+            contains('isTypeOf'),
+          ),
+        ),
+      );
+    });
+
+    test('a fragment on the query type applies', () async {
+      expect(
+        await run([
+          field('a', graphQLString, resolve: (_, _) => 'a'),
+        ], '{ ...F ... on Query { b: a } } fragment F on Query { a }'),
+        {'a': 'a', 'b': 'a'},
+      );
+    });
   });
 
   test('null is accepted for a nullable argument only', () async {

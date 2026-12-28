@@ -64,7 +64,7 @@ All GraphQL types are generic, `GraphQLType<Value, Serialized>`: `Value` is the 
 ## Helpers
 
 * `graphQLSchema` creates a `GraphQLSchema`.
-* `objectType` creates a `GraphQLObjectType` with fields, and with `isInterface: true` an interface.
+* `objectType` creates a `GraphQLObjectType` with fields, and with `isInterface: true` an interface. Give the types of a union or interface an `isTypeOf`, such as `(obj) => obj is Dog`, if resolvers return model objects rather than `Map`s.
 * `field` creates a field of an object type, with its type, arguments (`inputs`) and `resolve` callback.
 * `listOf` creates a list of another type.
 * `inputObjectType` and `inputField` create an input object type and its fields.

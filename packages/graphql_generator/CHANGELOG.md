@@ -4,7 +4,8 @@
 
 ### New in 8.1.0
 
-* Requires Dart 3.14 or later, and `build` 5.0.0.
+* Requires Dart 3.14 or later, `build` 5.0.0 and `graphql_schema2` 8.1.0.
+* Generated types have an `isTypeOf`, so model objects work in unions and interfaces. Run the generator again to get it.
 
 ### Fixes in 8.1.0
 

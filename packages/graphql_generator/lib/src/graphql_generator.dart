@@ -219,6 +219,13 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
           // Add documentation
           _applyDescription(named, clazz, clazz.documentationComment);
 
+          // Tell a model object's type in a union or interface.
+          if (!isInterface(clazz)) {
+            named['isTypeOf'] = CodeExpression(
+              Code('(obj) => obj is ${clazz.displayName}'),
+            );
+          }
+
           // Add interfaces
           var interfaces = clazz.interfaces
               .where(_isGraphQLClass)
