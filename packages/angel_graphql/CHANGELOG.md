@@ -1,5 +1,11 @@
 # Change log
 
+## 10.1.0
+
+### New in 10.1.0
+
+* Requires Dart 3.14 or later.
+
 ## 10.0.0
 
 ### Breaking changes in 10.0.0

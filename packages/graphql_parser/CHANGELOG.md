@@ -1,5 +1,11 @@
 # Change Log
 
+## 8.1.0
+
+### New in 8.1.0
+
+* Requires Dart 3.14 or later.
+
 ## 8.0.0
 
 ### Breaking changes in 8.0.0
