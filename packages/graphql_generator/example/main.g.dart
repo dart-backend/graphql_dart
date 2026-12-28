@@ -10,7 +10,7 @@ part of 'main.dart';
 final GraphQLObjectType todoItemGraphQLType = objectType(
   'TodoItem',
   isInterface: false,
-  isTypeOf: (obj) => obj is TodoItem,
+  isTypeOf: instanceOf<TodoItem>(),
   interfaces: [],
   fields: [
     field<dynamic, dynamic>(

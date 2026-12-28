@@ -76,23 +76,20 @@ void main() {
         ),
       ),
     );
-    for (var text in [
-      'subscription { n(s: "x") }',
-      r'subscription { n(s: $__user) }',
-    ]) {
-      var stream = await graphQL.parseAndExecute(
-        text,
-        globalVariables: {'__user': 'user-1'},
-      ) as Stream;
-      expect(await stream.toList(), [
-        {
-          'data': {'n': 1},
-        },
-      ]);
-    }
+    Future<dynamic> subscribe(String text) =>
+        graphQL.parseAndExecute(text, globalVariables: {'__user': 'user-1'});
+    var stream = await subscribe('subscription { n(s: "x") }') as Stream;
+    expect(await stream.toList(), [
+      {
+        'data': {'n': 1},
+      },
+    ]);
+    await expectLater(
+      subscribe(r'subscription { n(s: $__user) }'),
+      throwsA(isA<GraphQLException>()),
+    );
     expect(received, [
       {'__user': 'user-1', 's': 'x'},
-      {'__user': 'user-1', 's': null},
     ]);
   });
 

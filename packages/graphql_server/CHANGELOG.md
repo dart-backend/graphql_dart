@@ -4,7 +4,7 @@
 
 ### Breaking changes in 9.1.0
 
-* **Breaking:** A request that selects an unknown field, or uses an unknown fragment or type, is rejected before it runs, where the field was left out.
+* **Breaking:** A request that selects an unknown field, or uses an unknown fragment, type or variable, is rejected before it runs, where the field was left out.
 * **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved, also the later ones of a mutation. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
 * **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
 * **Breaking:** The locations of errors count from 1, instead of 0.
@@ -29,6 +29,7 @@
 * **Fragments:** `... on Dog` no longer applies to another type that has all of Dog's fields.
 * **Unions and interfaces:** Resolvers can return model objects, told apart by the new `isTypeOf` of `graphql_schema2` 9.0.0.
 * **Variables:** Enum and `Date` variables work within an input object or list, as in `{color: $c}`.
+* **Input objects:** A field given as a variable that was omitted, as in `{n: $n}`, takes its default.
 * **Arguments:** An `ID` accepts an integer, and a list a single value, with `graphql_schema2` 9.0.0.
 * **Arguments:** A literal `null` is accepted for a nullable argument.
 * **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.

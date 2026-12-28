@@ -249,7 +249,7 @@ void main() {
     final dog = objectType(
       'Dog',
       interfaces: [named],
-      isTypeOf: (obj) => obj is _Dog,
+      isTypeOf: instanceOf<_Dog>(),
       fields: [name()],
     );
     final cat = objectType(
@@ -305,6 +305,32 @@ void main() {
         );
       });
     }
+
+    test('prefer a subclass, in any order', () async {
+      GraphQLObjectType of<T>(String type) =>
+          objectType(type, isTypeOf: instanceOf<T>(), fields: [name()]);
+      var pet = of<_Pet>('AnyPet'), dog = of<_Dog>('Dog');
+      for (var types in [
+        [pet, dog],
+        [dog, pet],
+      ]) {
+        expect(
+          await run([
+            field<dynamic, dynamic>(
+              'pets',
+              listOf<dynamic, dynamic>(GraphQLUnionType('U', types)),
+              resolve: (_, _) => [_Dog('Rex'), _Cat('Tom')],
+            ),
+          ], '{ pets { __typename } }'),
+          {
+            'pets': [
+              {'__typename': 'Dog'},
+              {'__typename': 'AnyPet'},
+            ],
+          },
+        );
+      }
+    });
 
     test('name an object of no known type in an error', () {
       expect(
@@ -389,24 +415,104 @@ void main() {
   });
 
   test('global variables reach resolvers, but not the client', () async {
-    Map<String, dynamic>? received;
-    var result = await run(
+    var received = <Map<String, dynamic>>[];
+    Future<dynamic> query(String text) => run(
       [
         field(
           'echo',
           graphQLString,
           inputs: [GraphQLFieldInput('s', graphQLString)],
           resolve: (_, args) {
-            received = args;
+            received.add(args);
             return '${args['s']}';
           },
         ),
       ],
-      r'{ echo(s: $__secret) }',
+      text,
       globals: {'__secret': 'hidden'},
     );
-    expect(result, {'echo': 'null'});
-    expect(received, {'__secret': 'hidden', 's': null});
+    await query('{ echo }');
+    await expectLater(
+      query(r'{ echo(s: $__secret) }'),
+      throwsA(isA<GraphQLException>()),
+    );
+    // Declared, it is a variable of the client's own.
+    expect(await query(r'query ($__secret: String) { echo(s: $__secret) }'), {
+      'echo': 'null',
+    });
+    expect(received, [
+      {'__secret': 'hidden'},
+      {'__secret': 'hidden'},
+    ]);
+  });
+
+  test('an undefined variable is rejected, wherever it is', () async {
+    var input = inputObjectType(
+      'In',
+      inputFields: [inputField('n', graphQLInt)],
+    );
+    for (var text in [
+      r'{ echo(i: $x) }',
+      r'{ echo(i: {n: $x}) }',
+      r'{ echo @include(if: $x) }',
+      r'{ ...F } fragment F on Query { echo(i: $x) }',
+    ]) {
+      await expectLater(
+        run([echo(GraphQLFieldInput('i', input))], text),
+        throwsA(
+          isA<GraphQLException>()
+              .having((e) => e.hasData, 'hasData', isFalse)
+              .having(
+                (e) => e.errors.single.message,
+                'message',
+                r'Variable "$x" is not defined.',
+              ),
+        ),
+        reason: text,
+      );
+    }
+  });
+
+  test('an omitted variable leaves its input field out', () async {
+    var input = inputObjectType(
+      'In',
+      inputFields: [
+        inputField('n', graphQLInt.nonNullable(), defaultValue: 5),
+        inputField('m', graphQLInt, defaultValue: 6),
+      ],
+    );
+    Future<dynamic> query([Map<String, dynamic> variables = const {}]) => run(
+      [echo(GraphQLFieldInput('i', input))],
+      r'query ($n: Int, $m: Int) { echo(i: {n: $n, m: $m}) }',
+      variables: variables,
+    );
+    expect(await query(), {'echo': '{i: {n: 5, m: 6}}'});
+    expect(await query({'n': 1, 'm': null}), {'echo': '{i: {n: 1, m: null}}'});
+  });
+
+  test('a @jsonpath value that does not fit fails the field using it', () async {
+    GraphQLException? error;
+    try {
+      await run(
+        [field('a', graphQLString)],
+        r'mutation ($v: String @jsonpath(path: "$.n")) { n use(s: $v) after }',
+        mutations: [
+          field('n', graphQLInt, resolve: (_, _) => 7),
+          field(
+            'use',
+            graphQLString,
+            inputs: [GraphQLFieldInput('s', graphQLString)],
+            resolve: (_, _) => fail('Resolved'),
+          ),
+          field('after', graphQLString, resolve: (_, _) => 'done'),
+        ],
+      );
+    } on GraphQLException catch (e) {
+      error = e;
+    }
+    expect(error!.data, {'n': 7, 'use': null, 'after': 'done'});
+    expect(error.errors.single.message, 'Expected "v" to be a string.');
+    expect(error.errors.single.path, ['use']);
   });
 
   group('a variable', () {

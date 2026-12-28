@@ -90,6 +90,10 @@ void main() {
         onConnect: (req, payload) => payload?['token'] != 'bad',
       ),
     );
+    app.get(
+      '/allowed',
+      graphQLWS(graphQL, allowedOrigins: ['https://app.example.com']),
+    );
     http = AngelHttp(app);
     var server = await http.startServer('127.0.0.1', 0);
     uri = Uri.parse('ws://127.0.0.1:${server.port}/ws');
@@ -110,6 +114,52 @@ void main() {
     }
     ticks.add(n);
   }
+
+  group('the origin of a connection', () {
+    Future<void> open(String path, String? origin) async {
+      var socket = await WebSocket.connect(
+        '${uri.replace(path: path)}',
+        protocols: ['graphql-transport-ws'],
+        headers: {'origin': ?origin},
+      );
+      await socket.close();
+    }
+
+    final rejected = throwsA(isA<WebSocketException>());
+
+    test('can be the host itself, or none', () async {
+      await open('/ws', null);
+      await open('/ws', 'http://${uri.authority}');
+    });
+
+    test('cannot be another site', () async {
+      for (var origin in [
+        'https://evil.example',
+        'http://${uri.host}:1',
+        'null',
+      ]) {
+        await expectLater(open('/ws', origin), rejected, reason: origin);
+      }
+    });
+
+    test('can be one that is allowed', () async {
+      await open('/allowed', 'https://app.example.com');
+      await expectLater(open('/allowed', 'https://evil.example'), rejected);
+    });
+
+    test('that is rejected is answered with 403', () async {
+      var client = HttpClient();
+      var request = await client.getUrl(uri.replace(scheme: 'http'));
+      request.headers
+        ..set('origin', 'https://evil.example')
+        ..set('connection', 'Upgrade')
+        ..set('upgrade', 'websocket')
+        ..set('sec-websocket-version', '13')
+        ..set('sec-websocket-key', 'dGhlIHNhbXBsZSBub25jZQ==');
+      expect((await request.close()).statusCode, 403);
+      client.close();
+    });
+  });
 
   group('graphql-transport-ws', () {
     test('is chosen, also when the client offers both', () async {

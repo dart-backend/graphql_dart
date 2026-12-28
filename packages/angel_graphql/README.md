@@ -175,6 +175,14 @@ app.get(
 );
 ```
 
+A page of another site can open a WebSocket with its visitor's cookies, so browsers can only connect from the host of the endpoint itself. If your web client is on another origin, or a proxy changes the `Host` header, list its origin:
+
+```dart
+graphQLWS(graphQL, allowedOrigins: ['https://app.example.com'])
+```
+
+Clients that are not browsers, which send no `Origin` header, are not affected.
+
 A rejected connection is closed (with code 4403 for `graphql-transport-ws`). `keepAliveInterval` sets how often to send keep-alive messages, and `connectionInitWaitTimeout` how long to wait for a `connection_init`.
 
 GraphiQL can run subscriptions too: give `graphiQL` the endpoint of `graphQLWS`, a path of the page's host or a `ws://` or `wss://` URL, and it subscribes over `graphql-transport-ws`:

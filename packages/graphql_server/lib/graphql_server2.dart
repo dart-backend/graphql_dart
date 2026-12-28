@@ -65,9 +65,13 @@ class _Variables {
   /// The values the client gave, or the defaults, before conversion.
   final given = <String, dynamic>{};
 
-  /// As [given], but a `@jsonpath` variable is its [JsonPathArgument] until its
-  /// value is read.
+  /// As [given], but without those that were omitted, and a `@jsonpath`
+  /// variable is its [JsonPathArgument] until its value is read.
   final inputs = <String, dynamic>{};
+
+  /// The errors of the `@jsonpath` variables whose value did not fit them, for
+  /// the fields that use them.
+  final failures = <String, GraphQLException>{};
 }
 
 /// A Dart implementation of a GraphQL server.
@@ -280,7 +284,7 @@ class GraphQL {
   }
 
   /// Throws if [operation], or a fragment it uses, selects a field its type does
-  /// not define, or refers to an unknown fragment or type.
+  /// not define, or refers to an unknown fragment, type or variable.
   void _checkFields(
     DocumentContext document,
     OperationDefinitionContext operation,
@@ -326,10 +330,45 @@ class GraphQL {
       return null;
     }
 
+    var defined = {
+      for (var definition
+          in operation.variableDefinitions?.variableDefinitions ??
+              const <VariableDefinitionContext>[])
+        definition.variable.name,
+    };
+    void checkVariables(InputValueContext? value) {
+      for (var variable in _variablesIn(value)) {
+        if (!defined.contains(variable.name)) {
+          report(
+            'Variable "\$${variable.name}" is not defined.',
+            variable.span,
+          );
+        }
+      }
+    }
+
+    void checkDirectives(Iterable<DirectiveContext> directives) {
+      for (var directive in directives) {
+        checkVariables(directive.value);
+        for (var argument in directive.arguments) {
+          checkVariables(argument.value);
+        }
+      }
+    }
+
     var visited = <(String?, GraphQLType)>{};
     void check(SelectionSetContext selectionSet, GraphQLType type) {
       for (var selection in selectionSet.selections) {
+        final Directives? holder =
+            selection.field ??
+            selection.fragmentSpread ??
+            selection.inlineFragment;
+        checkDirectives(holder?.directives ?? const []);
+
         if (selection.field case var field?) {
+          for (var argument in field.arguments) {
+            checkVariables(argument.value);
+          }
           var name = field.fieldName.alias?.name ?? field.fieldName.name;
           if (name == '__typename') continue;
           var fieldType = type is GraphQLObjectType
@@ -374,8 +413,50 @@ class GraphQL {
       }
     }
 
+    checkDirectives(operation.directives);
     check(operation.selectionSet, root);
     if (errors.isNotEmpty) throw GraphQLException(errors);
+  }
+
+  /// The variables that [value] is, or has within its lists and objects.
+  Iterable<VariableContext> _variablesIn(InputValueContext? value) =>
+      switch (value) {
+        VariableContext() => [value],
+        ListValueContext(:var values) => values.expand(_variablesIn),
+        ObjectValueContext(:var fields) => fields.expand(
+          (field) => _variablesIn(field.value),
+        ),
+        _ => const [],
+      };
+
+  /// The value of [value], given the [variables] that have one.
+  ///
+  /// A field of an input object whose variable has none is left out, so that it
+  /// takes its default.
+  Object? _inputOf(InputValueContext value, Map<String, dynamic> variables) =>
+      switch (value) {
+        ListValueContext(:var values) => [
+          for (var item in values) _inputOf(item, variables),
+        ],
+        ObjectValueContext(:var fields) => {
+          for (var ObjectFieldContext(:nameToken, :value) in fields)
+            if (value is! VariableContext || variables.containsKey(value.name))
+              nameToken.text: _inputOf(value, variables),
+        },
+        _ => value.computeValue(variables),
+      };
+
+  /// Throws the error of a variable in [value] whose `@jsonpath` led to a value
+  /// that does not fit it.
+  void _checkRead(
+    InputValueContext value,
+    Map<String?, dynamic> variableValues,
+  ) {
+    var failures = _variables[variableValues]?.failures;
+    if (failures == null || failures.isEmpty) return;
+    for (var variable in _variablesIn(value)) {
+      if (failures[variable.name] case var failure?) throw failure;
+    }
   }
 
   /// The type within any lists and non-null types that [type] is made of.
@@ -564,7 +645,11 @@ class GraphQL {
       coercedValues[variableName] = toSet;
       variables.types[variableName] = variableType;
       variables.given[variableName] = value;
-      variables.inputs[variableName] = jp == null ? value : toSet;
+      if (jp != null) {
+        variables.inputs[variableName] = toSet;
+      } else if (value != null || variableValues.containsKey(variableName)) {
+        variables.inputs[variableName] = value;
+      }
     }
 
     return coercedValues;
@@ -962,11 +1047,18 @@ class GraphQL {
 
       for (final lz in doneLazy) {
         final argument = lz.last as JsonPathArgument;
-        argument.complete(
-          value == null ? null : _coerceVariable(argument.definition, value),
-        );
         final name = argument.definition.variable.name;
         final variables = _variables[argument.variableValues];
+        try {
+          argument.complete(
+            value == null ? null : _coerceVariable(argument.definition, value),
+          );
+        } on GraphQLException catch (e) {
+          // The field that was read did not fail: those that use it do.
+          if (variables == null) rethrow;
+          argument.complete(null);
+          variables.failures[name] = e;
+        }
         variables?.inputs[name] = value ?? variables.given[name];
       }
     }
@@ -1042,6 +1134,7 @@ class GraphQL {
       );
 
       final value = argumentValue?.value;
+      if (value != null) _checkRead(value, variableValues);
       if (value is VariableContext) {
         final declared = _variables[variableValues]?.types[value.name];
         if (declared != null && !_variableFits(declared, argumentType)) {
@@ -1110,7 +1203,8 @@ class GraphQL {
       } else {
         // Variables within a list or input object are validated with it, so
         // they are taken as given, not as the Dart values they convert to.
-        final inputValue = argumentValue.value.computeValue(
+        final inputValue = _inputOf(
+          argumentValue.value,
           _variables[variableValues]?.inputs ??
               variableValues as Map<String, dynamic>,
         );
@@ -1342,8 +1436,8 @@ class GraphQL {
 
   /// The object type of [result], among those of the interface or union [type].
   ///
-  /// It is the first whose [GraphQLObjectType.isTypeOf] accepts [result];
-  /// failing that, the one that a [Map] is valid against.
+  /// It is the one [GraphQLObjectType.typeOf] finds; failing that, the one that
+  /// a [Map] is valid against.
   GraphQLObjectType resolveAbstractType(
     String? fieldName,
     GraphQLType type,
@@ -1363,9 +1457,8 @@ class GraphQL {
       throw ArgumentError();
     }
 
-    for (var t in possibleTypes) {
-      if (t.isTypeOf?.call(result) ?? false) return t;
-    }
+    var found = GraphQLObjectType.typeOf(result, possibleTypes);
+    if (found != null) return found;
 
     if (result is! Map) {
       if (possibleTypes.length == 1) return possibleTypes.single;
@@ -1553,6 +1646,7 @@ class GraphQL {
     if (argument == null) return null;
 
     var vv = argument.value;
+    _checkRead(vv, variableValues);
     if (vv is VariableContext) {
       var vname = vv.name;
       if (!variableValues.containsKey(vname)) {

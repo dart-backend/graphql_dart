@@ -41,6 +41,13 @@ typedef GraphQLWSConnectHandler = FutureOr<bool> Function(
 /// `connection_init` within [connectionInitWaitTimeout] is disconnected.
 /// [keepAliveInterval] sets how often to send a keep-alive message.
 ///
+/// A web page of another site can open a WebSocket with its visitor's cookies,
+/// so a connection whose `Origin` is not the host of the request is answered
+/// with status 403, unless it is one of [allowedOrigins], such as
+/// `https://app.example.com`; `*` allows all. A client that sends no `Origin`,
+/// as those that are not browsers, is accepted. Behind a proxy that changes the
+/// `Host` header, list the origin of the site itself too.
+///
 /// See:
 /// * https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md
 /// * https://github.com/apollographql/subscriptions-transport-ws
@@ -49,7 +56,10 @@ RequestHandler graphQLWS(
   Duration? keepAliveInterval,
   Duration connectionInitWaitTimeout = const Duration(seconds: 3),
   GraphQLWSConnectHandler? onConnect,
+  Iterable<String> allowedOrigins = const [],
 }) {
+  var allowed = {for (var origin in allowedOrigins) origin.toLowerCase()};
+
   return (req, res) async {
     if (req is! HttpRequestContext) {
       throw AngelHttpException.badRequest(
@@ -59,6 +69,18 @@ RequestHandler graphQLWS(
     if (!WebSocketTransformer.isUpgradeRequest(req.rawRequest!)) {
       throw AngelHttpException.badRequest(
         message: 'The `graphQLWS` endpoint only accepts WebSockets.',
+      );
+    }
+
+    var headers = req.rawRequest!.headers;
+    var origin = headers.value('origin')?.toLowerCase();
+    if (origin != null &&
+        !allowed.contains('*') &&
+        !allowed.contains(origin) &&
+        Uri.tryParse(origin)?.authority !=
+            headers.value('host')?.toLowerCase()) {
+      throw AngelHttpException.forbidden(
+        message: 'WebSockets of the origin "$origin" are not allowed.',
       );
     }
 

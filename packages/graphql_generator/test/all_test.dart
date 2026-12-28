@@ -97,7 +97,7 @@ class Item {
 ''';
     var code = await generate(source);
     expect(code, contains('obj is Item'));
-    expect(code, contains('isTypeOf: (obj) => obj is Item,'));
+    expect(code, contains('isTypeOf: instanceOf<Item>(),'));
     expect(code, contains('? obj.name'));
     expect(code, contains(': obj == null'));
     expect(code, contains('throw GraphQLException.fromMessage('));

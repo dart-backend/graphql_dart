@@ -11,7 +11,7 @@
 
 * Requires Dart 3.14 or later.
 * The whole public API is documented.
-* `GraphQLObjectType` and `objectType` have `isTypeOf`, which tells the types of a union or interface apart when resolvers return model objects.
+* `GraphQLObjectType` and `objectType` have `isTypeOf`, which tells the types of a union or interface apart when resolvers return model objects. Use `instanceOf<Dog>()` for it, which also tells a subclass from its superclass.
 * `GraphQLException` has `data` and `hasData`, for an operation of which some fields failed.
 * `GraphQLExceptionError` has the `path` of the field that failed, and the `originalError` and `stackTrace` of what its resolver threw.
 

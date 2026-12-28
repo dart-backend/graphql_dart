@@ -232,7 +232,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
   'Todo',
   isInterface: false,
   description: 'A task that might not be completed yet. **Yay! Markdown!**',
-  isTypeOf: (obj) => obj is TodoEntity,
+  isTypeOf: instanceOf<TodoEntity>(),
   interfaces: [],
   fields: [
     field<dynamic, dynamic>(

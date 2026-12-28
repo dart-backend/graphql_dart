@@ -27,9 +27,27 @@ class GraphQLObjectType
   /// Whether a value that a resolver returned is an object of this type.
   ///
   /// It tells the types of a union or interface apart when resolvers return
-  /// model objects, as in `isTypeOf: (obj) => obj is Dog`. A [Map] it does not
+  /// model objects, as in `isTypeOf: instanceOf<Dog>()`. A [Map] it does not
   /// accept is still matched by its fields.
   final bool Function(Object? value)? isTypeOf;
+
+  /// The type among [types] whose [isTypeOf] accepts [value], or `null`.
+  ///
+  /// If several do, it is the first; but one of [instanceOf] a subclass is
+  /// preferred to that of its superclass, whatever their order.
+  static GraphQLObjectType? typeOf(
+    Object? value,
+    Iterable<GraphQLObjectType> types,
+  ) {
+    GraphQLObjectType? found;
+    for (var type in types) {
+      if (!(type.isTypeOf?.call(value) ?? false)) continue;
+      if (found == null || _isSubclassTest(type.isTypeOf!, found.isTypeOf!)) {
+        found = type;
+      }
+    }
+    return found;
+  }
 
   final List<GraphQLObjectType> _interfaces = [];
 
@@ -325,6 +343,33 @@ class GraphQLObjectType
   // Fields are left out: hashing them would recurse forever on self-referencing
   // types. Equal objects still share these values, so they hash equally.
   int get hashCode => hash3(name, description, isInterface);
+}
+
+/// A test of whether a value is a [T], for [GraphQLObjectType.isTypeOf].
+///
+/// Unlike a callback such as `(obj) => obj is Dog`, it can be compared with
+/// others, so that an object of a subclass gets the type of the subclass.
+bool Function(Object? value) instanceOf<T>() {
+  bool test(Object? value) => value is T;
+  _testedClasses[test] = _DartType<T>();
+  return test;
+}
+
+/// The Dart type that each test made by [instanceOf] is for.
+final _testedClasses = Expando<_DartType<Object?>>();
+
+/// A Dart type, which can be compared with another.
+class _DartType<T> {
+  bool isSubtypeOf(_DartType<Object?> other) => other._accepts(<T>[]);
+
+  bool _accepts(List<Object?> list) => list is List<T>;
+}
+
+/// Whether [test] is of a proper subclass of what [other] is of, both made by
+/// [instanceOf].
+bool _isSubclassTest(Function test, Function other) {
+  var a = _testedClasses[test], b = _testedClasses[other];
+  return a != null && b != null && a.isSubtypeOf(b) && !b.isSubtypeOf(a);
 }
 
 /// The types whose fields are being compared, each to the types it is being
