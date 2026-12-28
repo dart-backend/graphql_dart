@@ -10,6 +10,7 @@
 ### Fixes in 9.1.0
 
 * **Security:** A request can no longer read `globalVariables` as variables, such as `$__requestctx`. Resolvers still find them among their arguments.
+* **Subscriptions:** The resolver of a subscription finds `globalVariables`, such as `__requestctx`, among its arguments, as other resolvers do.
 * **Variables:** A variable of another type than its argument is rejected, such as an `Int` for a `String`, or an `Int` for a `Float`. `ID` and `String` stay interchangeable.
 * **Variables:** Limits such as those of `graphQLPositiveInt` also apply to variables.
 * **Variables:** Default values and values read by `@jsonpath` are validated and converted, as given ones are.

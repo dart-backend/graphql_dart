@@ -55,6 +55,47 @@ void main() {
     expect(asList, episodesAsData);
   });
 
+  test('global variables reach the resolver, but not the client', () async {
+    var received = <Map<String, dynamic>>[];
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType('Q', fields: [field('a', graphQLInt)]),
+        subscriptionType: objectType(
+          'S',
+          fields: [
+            field(
+              'n',
+              graphQLInt,
+              inputs: [GraphQLFieldInput('s', graphQLString)],
+              resolve: (_, args) {
+                received.add(args);
+                return Stream.value({'n': 1});
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    for (var text in [
+      'subscription { n(s: "x") }',
+      r'subscription { n(s: $__user) }',
+    ]) {
+      var stream = await graphQL.parseAndExecute(
+        text,
+        globalVariables: {'__user': 'user-1'},
+      ) as Stream;
+      expect(await stream.toList(), [
+        {
+          'data': {'n': 1},
+        },
+      ]);
+    }
+    expect(received, [
+      {'__user': 'user-1', 's': 'x'},
+      {'__user': 'user-1', 's': null},
+    ]);
+  });
+
   test('cancelling a subscription stops its source at once', () async {
     var cancelled = Completer<void>();
     var source = StreamController<int>(onCancel: cancelled.complete);

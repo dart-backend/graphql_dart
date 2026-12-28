@@ -70,6 +70,13 @@ void main() {
               graphQLInt,
               resolve: (_, _) => ticks.stream.map((n) => {'tick': n}),
             ),
+            field(
+              'path',
+              graphQLString,
+              resolve: (_, args) => Stream.value({
+                'path': (args['__requestctx'] as RequestContext).path,
+              }),
+            ),
           ],
         ),
       ),
@@ -142,6 +149,21 @@ void main() {
       expect(await client.next(), {'type': 'complete', 'id': 'q'});
 
       client.send({'id': 's', 'type': 'complete'});
+      await client.close();
+    });
+
+    test('gives the request to the resolver of a subscription', () async {
+      var client = await connect(['graphql-transport-ws']);
+      client.send({'type': 'connection_init'});
+      expect(await client.next(), {'type': 'connection_ack'});
+      client.send({
+        'id': 's',
+        'type': 'subscribe',
+        'payload': {'query': 'subscription { path }'},
+      });
+      expect((await client.next())['payload'], {
+        'data': {'path': 'ws'},
+      });
       await client.close();
     });
 

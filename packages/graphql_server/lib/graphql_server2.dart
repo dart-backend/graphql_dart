@@ -543,6 +543,7 @@ class GraphQL {
       schema,
       variableValues,
       initialValue,
+      globalVariables: globalVariables,
     );
     return mapSourceToResponseEvent(
       sourceStream,
@@ -555,14 +556,16 @@ class GraphQL {
     );
   }
 
-  /// The stream of events of the only root field of [subscription].
+  /// The stream of events of the only root field of [subscription], whose
+  /// resolver finds [globalVariables] among its arguments.
   Future<Stream> createSourceEventStream(
     DocumentContext document,
     OperationDefinitionContext subscription,
     GraphQLSchema schema,
     Map<String?, dynamic> variableValues,
-    initialValue,
-  ) {
+    initialValue, {
+    Map<String, dynamic> globalVariables = const {},
+  }) {
     var selectionSet = subscription.selectionSet;
     var subscriptionType = schema.subscriptionType;
     if (subscriptionType == null) {
@@ -593,12 +596,10 @@ class GraphQL {
       field,
       variableValues,
     );
-    return resolveFieldEventStream(
-      subscriptionType,
-      initialValue,
-      fieldName,
-      argumentValues,
-    );
+    return resolveFieldEventStream(subscriptionType, initialValue, fieldName, {
+      ...globalVariables,
+      ...argumentValues,
+    });
   }
 
   /// Maps each event of [sourceStream] to an execution result.
