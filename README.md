@@ -104,7 +104,7 @@ Each package's change log lists its changes, the breaking ones first.
    dart test
    ```
 
-   CI runs these for every package except `angel3_graphql`, so run that package's checks yourself.
+   CI runs these for every package.
 
 Pull requests target the `master` branch.
 

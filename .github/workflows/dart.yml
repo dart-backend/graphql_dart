@@ -120,3 +120,22 @@ jobs:
       - name: graphql_generator2; Run tests
         working-directory: packages/graphql_generator
         run: dart test
+
+      # Angel3 Graphql
+      - id: angel3_graphql_upgrade
+        name: angel3_graphql; Upgrade depedencies
+        working-directory: packages/angel_graphql
+        run: dart pub upgrade
+
+      - name: angel3_graphql; Verify formatting
+        working-directory: packages/angel_graphql
+        run: dart format --output=none --set-exit-if-changed .
+
+      # Consider passing '--fatal-infos' for slightly stricter analysis.
+      - name: angel3_graphql; Analyze project source
+        working-directory: packages/angel_graphql
+        run: dart analyze
+
+      - name: angel3_graphql; Run tests
+        working-directory: packages/angel_graphql
+        run: dart test
