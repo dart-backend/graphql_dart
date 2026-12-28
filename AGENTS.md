@@ -80,7 +80,6 @@ Generator usage: annotate a class with `@graphQLClass` (optionally `@GraphQLDocu
 - **Releases**: Bump `version` in the package's `pubspec.yaml`, update sibling packages' constraints to match on a major bump, and add a `## <version>` entry to its `CHANGELOG.md` (see **Changelog**). SDK upgrades bump the min SDK in every package and the root `pubspec.yaml` together.
 - **Changelog**: Every user-facing change gets an entry in the affected package's `CHANGELOG.md`, written as plain-English statements about the package (not commit messages). Group a release's entries under `### Breaking changes in X.Y.Z` (each entry prefixed `**Breaking:**`), `### New in X.Y.Z` and `### Fixes in X.Y.Z`, in that order, omitting empty sections. Prefix each fix with a bold area label, e.g. `* **Services:** An invalid id is a 400`. See `packages/graphql_schema/CHANGELOG.md` (8.0.0) for the reference style; entries before it are flat bullet lists. Commit messages use [Conventional Commits](https://www.conventionalcommits.org/) (`type(scope): description`, `!` for breaking changes).
 
-
 ## Conventions
 
 - Each package uses `resolution: workspace`; don't add per-package lockfiles or `dependency_overrides` for sibling packages, since the workspace already links them.
