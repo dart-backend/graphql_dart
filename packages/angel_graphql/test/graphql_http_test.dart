@@ -20,57 +20,57 @@ void main() {
 
   setUp(() async {
     added = 0;
-    var graphQL = GraphQL(
-      graphQLSchema(
-        queryType: objectType(
-          'Query',
-          fields: [
-            field(
-              'hello',
-              graphQLString,
-              inputs: [GraphQLFieldInput('name', graphQLString)],
-              resolve: (_, args) => 'Hello, ${args['name'] ?? 'world'}!',
-            ),
-            field('broken', graphQLString, resolve: (_, _) => throw 'Oops'),
-            field(
-              'forbidden',
-              graphQLString,
-              resolve: (_, _) =>
-                  throw AngelHttpException.forbidden(message: 'Not yours'),
-            ),
-          ],
-        ),
-        mutationType: objectType(
-          'Mutation',
-          fields: [
-            field(
-              'add',
-              graphQLString,
-              resolve: (_, _) {
-                added++;
-                return 'added';
-              },
-            ),
-            field(
-              'upload',
-              graphQLString,
-              inputs: [
-                GraphQLFieldInput('file', graphQLUpload),
-                GraphQLFieldInput('files', listOf(graphQLUpload)),
-              ],
-              resolve: (_, args) => [
-                (args['file'] as UploadedFile?)?.filename,
-                for (var f in (args['files'] as List?) ?? [])
-                  (f as UploadedFile).filename,
-              ].nonNulls.join(','),
-            ),
-          ],
-        ),
+    var schema = graphQLSchema(
+      queryType: objectType(
+        'Query',
+        fields: [
+          field(
+            'hello',
+            graphQLString,
+            inputs: [GraphQLFieldInput('name', graphQLString)],
+            resolve: (_, args) => 'Hello, ${args['name'] ?? 'world'}!',
+          ),
+          field('broken', graphQLString, resolve: (_, _) => throw 'Oops'),
+          field(
+            'forbidden',
+            graphQLString,
+            resolve: (_, _) =>
+                throw AngelHttpException.forbidden(message: 'Not yours'),
+          ),
+        ],
+      ),
+      mutationType: objectType(
+        'Mutation',
+        fields: [
+          field(
+            'add',
+            graphQLString,
+            resolve: (_, _) {
+              added++;
+              return 'added';
+            },
+          ),
+          field(
+            'upload',
+            graphQLString,
+            inputs: [
+              GraphQLFieldInput('file', graphQLUpload),
+              GraphQLFieldInput('files', listOf(graphQLUpload)),
+            ],
+            resolve: (_, args) => [
+              (args['file'] as UploadedFile?)?.filename,
+              for (var f in (args['files'] as List?) ?? [])
+                (f as UploadedFile).filename,
+            ].nonNulls.join(','),
+          ),
+        ],
       ),
     );
+    var graphQL = GraphQL(schema);
     logger = Logger.detached('test');
     var app = Angel(logger: logger);
     app.all('/graphql', graphQLHttp(graphQL));
+    app.all('/debug', graphQLHttp(GraphQL(schema, showInternalErrors: true)));
     app.all('/open', graphQLHttp(graphQL, requirePreflight: false));
     http = AngelHttp(app);
     var server = await http.startServer('127.0.0.1', 0);
@@ -143,7 +143,7 @@ void main() {
     expect(await postJson({'query': '{ hello broken forbidden }'}), {
       'errors': [
         {
-          'message': 'Oops',
+          'message': 'Internal server error',
           'locations': [
             {'line': 1, 'column': 9},
           ],
@@ -160,6 +160,30 @@ void main() {
       'data': {'hello': 'Hello, world!', 'broken': null, 'forbidden': null},
     });
     expect(logged, ['Oops']);
+  });
+
+  test('showInternalErrors gives the message of what was thrown', () async {
+    uri = uri.replace(path: '/debug');
+    expect(
+      ((await postJson({'query': '{ broken }'}) as Map)['errors'] as List)
+          .single['message'],
+      'Oops',
+    );
+  });
+
+  test('variables that are not JSON are told to the client', () async {
+    var result = await postJson({'query': '{ hello }', 'variables': '{'});
+    expect(
+      ((result as Map)['errors'] as List).single['message'],
+      startsWith('"variables" is not valid JSON'),
+    );
+  });
+
+  test('a body that is not JSON is told to the client', () async {
+    var request = await client.postUrl(uri);
+    request.headers.contentType = ContentType.json;
+    var result = await send(request, '{');
+    expect('$result', isNot(contains('Internal server error')));
   });
 
   test('GET reads its query parameters', () async {

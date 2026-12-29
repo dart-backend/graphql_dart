@@ -381,6 +381,49 @@ void main() {
       }, reason: ofPet);
     }
   });
+
+  test(
+    'a polymorphicName does not apply to other types of its union',
+    () async {
+      var dog = GraphQLObjectType('Dog', null, polymorphicName: 'D')
+        ..fields.add(field('bark', graphQLString));
+      var pets = GraphQL(
+        graphQLSchema(
+          queryType: objectType(
+            'Query',
+            fields: [
+              field(
+                'pets',
+                listOf<dynamic, dynamic>(GraphQLUnionType('Pet', [dog, cat])),
+                resolve: (_, _) => [
+                  {'bark': 'woof'},
+                  {'meow': 'purr'},
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      for (var text in [
+        '{ pets { ... on D { bark } ... on Cat { meow } } }',
+        '{ pets { ...F ... on Cat { meow } } } fragment F on D { bark }',
+      ]) {
+        expect(await pets.parseAndExecute(text), {
+          'pets': [
+            {'bark': 'woof'},
+            {'meow': 'purr'},
+          ],
+        }, reason: text);
+      }
+    },
+  );
+
+  test('a bad path of @jsonpath is told to the client', () async {
+    var e = await failure(
+      r'query($n: Int @jsonpath(path: "a")) { echo(n: $n) }',
+    );
+    expect(e.errors.single.message, startsWith('Bad JSON path "a"'));
+  });
 }
 
 class _Fragile extends GraphQLScalarType<String, String> {

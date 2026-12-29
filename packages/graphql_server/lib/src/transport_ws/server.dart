@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:stream_channel/stream_channel.dart';
 
+import '../client_exception.dart';
 import 'message.dart';
 
 /// The server side of one connection of the `graphql-transport-ws` protocol,
@@ -81,7 +82,9 @@ abstract class TransportWSServer {
   /// Returns the data of a query or mutation, or a `Stream` of execution
   /// results (`{'data': ...}`, with `'errors'` if any) of a subscription, as
   /// `GraphQL.parseAndExecute` does. A [GraphQLException] it throws is sent
-  /// as an `error` message, or if it has data, as the operation's result.
+  /// as an `error` message, or if it has data, as the operation's result. Of
+  /// anything else, the client is only told that there was an internal error:
+  /// catch and log it here.
   FutureOr<Object?> onSubscribe(
     String id,
     String query, {
@@ -253,8 +256,11 @@ abstract class TransportWSServer {
         TransportWSMessage(TransportWSMessage.next, id: id, payload: result),
       );
       return true;
-    } on JsonUnsupportedObjectError catch (e) {
-      _sendError(id, 'The result cannot be written as JSON: $e');
+    } on JsonUnsupportedObjectError {
+      _sendError(
+        id,
+        GraphQLException.fromMessage('The result cannot be written as JSON.'),
+      );
       return false;
     }
   }
@@ -267,11 +273,9 @@ abstract class TransportWSServer {
   /// Ends operation [id] with an `error` message of [e].
   void _sendError(String id, Object e) {
     _operations.remove(id)?.cancel();
-    var errors = e is GraphQLException
-        ? e.errors.map((e) => e.toJson()).toList()
-        : [
-            {'message': e.toString()},
-          ];
+    var errors = [
+      for (var error in clientExceptionOf(e).errors) error.toJson(),
+    ];
     _send(
       TransportWSMessage(TransportWSMessage.error, id: id, payload: errors),
     );

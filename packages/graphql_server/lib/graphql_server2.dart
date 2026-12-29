@@ -30,7 +30,10 @@ class JsonPathArgument {
     this.variableValues,
   ) : _spl = path.split('.') {
     if (_spl.isEmpty || _spl.length < 2 || _spl.first != r'$') {
-      throw 'Bad json path $path';
+      throw GraphQLException.fromSourceSpan(
+        'Bad JSON path "$path": it must be like "\$.field.name".',
+        definition.span,
+      );
     }
 
     _spl.removeAt(0);
@@ -85,6 +88,14 @@ class GraphQL {
   final FutureOr<T> Function<T>(T, String?, Map<String, dynamic>)?
   defaultFieldResolver;
 
+  /// Whether clients are given the message of whatever a resolver throws, which
+  /// may hold SQL, file paths or other secrets; only meant for development.
+  ///
+  /// Otherwise they get "Internal server error", and only the messages of a
+  /// [GraphQLException] are given as they are. Either way, what was thrown is
+  /// the [GraphQLExceptionError.originalError], for your logs.
+  final bool showInternalErrors;
+
   GraphQLSchema _schema;
 
   /// The query type as it was given: [_schema]'s may be a copy with the fields
@@ -95,14 +106,24 @@ class GraphQL {
   /// [coerceVariableValues] returned.
   static final _variables = Expando<_Variables>();
 
+  /// The errors of the subscription events that have any.
+  static final _eventErrors = Expando<List<GraphQLExceptionError>>();
+
+  /// The errors of [event], one of the results of a subscription, with the
+  /// `originalError` and `stackTrace` that its JSON does not have, for logging.
+  static List<GraphQLExceptionError> errorsOf(Map<String, dynamic> event) =>
+      _eventErrors[event] ?? const [];
+
   /// Creates a server of [schema].
   ///
   /// It answers introspection queries unless [introspect] is `false`. Give
-  /// [customTypes] for types the schema does not refer to.
+  /// [customTypes] for types the schema does not refer to, and
+  /// [showInternalErrors] during development, to see what resolvers throw.
   GraphQL(
     GraphQLSchema schema, {
     bool introspect = true,
     this.defaultFieldResolver,
+    this.showInternalErrors = false,
     List<GraphQLType> customTypes = const <GraphQLType>[],
   }) : _schema = schema,
        _queryType = schema.queryType {
@@ -204,6 +225,10 @@ class GraphQL {
   /// Errors are thrown as a [GraphQLException], or a [SyntaxError] if [text]
   /// has an invalid token. If only some fields of a query or mutation failed,
   /// it has the data of the others: see [GraphQLException.data].
+  ///
+  /// What resolvers throw is the `originalError` of an error, whose message
+  /// does not tell it unless [showInternalErrors] is set. For the events of a
+  /// subscription, see [errorsOf].
   Future parseAndExecute(
     String text, {
     String? operationName,
@@ -253,11 +278,16 @@ class GraphQL {
     var operation = getOperation(document, operationName);
     _checkFragmentCycles(document);
     _checkFields(document, operation, schema);
-    var coercedVariableValues = coerceVariableValues(
-      schema,
-      operation,
-      variableValues,
-    );
+    Map<String, dynamic> coercedVariableValues;
+    try {
+      coercedVariableValues = coerceVariableValues(
+        schema,
+        operation,
+        variableValues,
+      );
+    } catch (e, st) {
+      _throw(e, st);
+    }
     if (operation.isSubscription) {
       return await subscribe(
         document,
@@ -711,6 +741,23 @@ class GraphQL {
   GraphExceptionErrorLocation _locationOf(FileSpan span) =>
       GraphExceptionErrorLocation.fromSourceLocation(span.start);
 
+  /// Throws [e] as a [GraphQLException].
+  Never _throw(Object e, StackTrace stackTrace) => Error.throwWithStackTrace(
+    e is GraphQLException ? e : GraphQLException(_errorsOf(e, stackTrace)),
+    stackTrace,
+  );
+
+  /// The exception of a resolver's value that cannot be output: its [message],
+  /// and the [details], which quote the value, only for the logs.
+  GraphQLException _invalidValue(String message, String details) =>
+      GraphQLException([
+        GraphQLExceptionError(
+          showInternalErrors ? details : message,
+          originalError: StateError(details),
+          stackTrace: StackTrace.current,
+        ),
+      ]);
+
   /// The errors of [e], thrown while resolving the field at [path] of the
   /// response, selected by [field]. Those that already have a path, of a field
   /// within it, keep it.
@@ -725,7 +772,7 @@ class GraphQL {
         ? e.errors
         : [
             GraphQLExceptionError(
-              e.toString(),
+              showInternalErrors ? e.toString() : 'Internal server error',
               originalError: e,
               stackTrace: stackTrace,
             ),
@@ -1044,14 +1091,19 @@ class GraphQL {
     Map<String, dynamic> globalVariables,
     initialValue,
   ) async {
-    var sourceStream = await createSourceEventStream(
-      document,
-      subscription,
-      schema,
-      variableValues,
-      initialValue,
-      globalVariables: globalVariables,
-    );
+    Stream sourceStream;
+    try {
+      sourceStream = await createSourceEventStream(
+        document,
+        subscription,
+        schema,
+        variableValues,
+        initialValue,
+        globalVariables: globalVariables,
+      );
+    } catch (e, st) {
+      _throw(e, st);
+    }
     return mapSourceToResponseEvent(
       sourceStream,
       subscription,
@@ -1060,7 +1112,7 @@ class GraphQL {
       initialValue,
       variableValues,
       globalVariables,
-    );
+    ).handleError(_throw);
   }
 
   /// The stream of events of the only root field of [subscription], whose
@@ -1169,10 +1221,12 @@ class GraphQL {
     } catch (e, st) {
       errors.addAll(_errorsOf(e, st));
     }
-    return {
+    var event = {
       'data': data,
       if (errors.isNotEmpty) 'errors': [for (var e in errors) e.toJson()],
     };
+    if (errors.isNotEmpty) _eventErrors[event] = errors;
+    return event;
   }
 
   /// Calls the resolver of a subscription field; a result that is not a
@@ -1553,9 +1607,8 @@ class GraphQL {
 
     if (fieldType is GraphQLListType) {
       if (result is! Iterable) {
-        throw GraphQLException.fromMessage(
-          'Value of field "$fieldName" must be a list or iterable, got $result instead.',
-        );
+        var message = 'Value of field "$fieldName" must be a list or iterable';
+        throw _invalidValue('$message.', '$message, got $result instead.');
       }
 
       var innerType = fieldType.ofType;
@@ -1606,8 +1659,11 @@ class GraphQL {
             return converted;
           }
         }
-        throw GraphQLException.fromMessage(
-          'Value of field "$fieldName" must be ${fieldType.valueType}, got $result (${result.runtimeType}) instead.',
+        var message =
+            'Value of field "$fieldName" must be ${fieldType.valueType}';
+        throw _invalidValue(
+          '$message.',
+          '$message, got $result (${result.runtimeType}) instead.',
         );
       }
     }
@@ -1675,7 +1731,7 @@ class GraphQL {
       );
     }
 
-    final errors = <GraphQLExceptionError>[];
+    final errors = <String>[];
     final types = [];
 
     for (var t in possibleTypes) {
@@ -1685,10 +1741,10 @@ class GraphQL {
         if (validation.successful) {
           types.add(t);
         } else {
-          errors.addAll(validation.errors.map((m) => GraphQLExceptionError(m)));
+          errors.addAll(validation.errors);
         }
       } on GraphQLException catch (e) {
-        errors.addAll(e.errors);
+        errors.addAll(e.errors.map((e) => e.message));
       }
     }
 
@@ -1700,12 +1756,10 @@ class GraphQL {
       }
     }
 
-    errors.insert(
-      0,
-      GraphQLExceptionError('Cannot convert value $result to type $type.'),
+    throw _invalidValue(
+      'The value of field "$fieldName" is not of type "$type".',
+      ['Cannot convert value $result to type $type.', ...errors].join(' '),
     );
-
-    throw GraphQLException(errors);
   }
 
   /// Merges the selection sets of [fields], which share a response key.
@@ -1881,12 +1935,24 @@ class GraphQL {
     GraphQLObjectType? parentType,
   }) {
     if (identical(objectType, _schema.queryType)) objectType = _queryType;
-    if (objectType?.polymorphicName == fragmentType.typeName.name) return true;
-    var type = convertType(
-      TypeContext(fragmentType.typeName, null),
-      usePolymorphicName: true,
-      parent: parentType ?? objectType,
-    );
+    var name = fragmentType.typeName.name;
+    if (objectType?.polymorphicName == name) return true;
+    GraphQLType type;
+    try {
+      type = convertType(
+        TypeContext(fragmentType.typeName, null),
+        usePolymorphicName: true,
+        parent: parentType ?? objectType,
+      );
+    } on ArgumentError {
+      // The polymorphicName of another type, such as one of the same union.
+      if (customTypes.any(
+        (t) => t is GraphQLObjectType && t.polymorphicName == name,
+      )) {
+        return false;
+      }
+      rethrow;
+    }
     if (type is GraphQLObjectType && !type.isInterface) {
       if (!objectType!.isInterface) {
         // Compared by name, as introspection extends a copy of the query type.

@@ -3,11 +3,14 @@ import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:graphql_parser2/graphql_parser2.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
 import 'package:graphql_server2/graphql_transport_ws.dart';
 import 'package:graphql_server2/subscriptions_transport_ws.dart' as stw;
 import 'package:web_socket_channel/io.dart';
+
+import 'errors.dart';
 
 /// The WebSocket subprotocol of the `graphql-transport-ws` protocol, of the
 /// `graphql-ws` library, which current clients use.
@@ -139,13 +142,43 @@ class _Runner {
     String query,
     Map<String, dynamic>? variables,
     String? operationName,
-  ) => graphQL.parseAndExecute(
-    query,
-    operationName: operationName,
-    sourceUrl: 'input',
-    globalVariables: {'__requestctx': req, '__responsectx': res},
-    variableValues: variables ?? const {},
-  );
+  ) async {
+    try {
+      var result = await graphQL.parseAndExecute(
+        query,
+        operationName: operationName,
+        sourceUrl: 'input',
+        globalVariables: {'__requestctx': req, '__responsectx': res},
+        variableValues: variables ?? const {},
+      );
+      return result is Stream<Map<String, dynamic>>
+          ? eventsForClient(req, result)
+          : result;
+    } on GraphQLException catch (e) {
+      throw exceptionForClient(req, e);
+    } on SyntaxError {
+      rethrow;
+    } catch (e, st) {
+      logError(req, e, st);
+      rethrow;
+    }
+  }
+
+  /// Whether [onConnect] accepts the connection; what it throws is logged, but
+  /// an [AngelHttpException] is given to the client.
+  Future<bool> connect(GraphQLWSConnectHandler? onConnect, Map? payload) async {
+    if (onConnect == null) return true;
+    try {
+      return await onConnect(req, payload);
+    } on AngelHttpException catch (e) {
+      throw GraphQLException.fromMessage(e.message);
+    } on GraphQLException {
+      rethrow;
+    } catch (e, st) {
+      logError(req, e, st);
+      rethrow;
+    }
+  }
 }
 
 class _TransportWSServer extends TransportWSServer {
@@ -163,7 +196,7 @@ class _TransportWSServer extends TransportWSServer {
 
   @override
   FutureOr<bool> onConnect(Map<String, dynamic>? payload) =>
-      connect?.call(run.req, payload) ?? true;
+      run.connect(connect, payload);
 
   @override
   Future<Object?> onSubscribe(
@@ -188,7 +221,7 @@ class _LegacyServer extends stw.Server {
 
   @override
   FutureOr<bool> onConnect(stw.RemoteClient client, [Map? connectionParams]) =>
-      connect?.call(run.req, connectionParams) ?? true;
+      run.connect(connect, connectionParams);
 
   @override
   Future<stw.GraphQLResult> onOperation(

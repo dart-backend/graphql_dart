@@ -53,6 +53,21 @@ void main() async {
 
 If only some fields fail, the others are still resolved. The exception then has their `data`, where a field that failed is `null` (or its parent, if it is non-null), and `toJson()` gives the whole response, `{errors: [...], data: {...}}`. Each error has the `path` of its field, and an `originalError` and `stackTrace` for your logs if a resolver threw anything but a `GraphQLException`. An invalid request, such as one with an unknown field or argument, is rejected before it runs.
 
+Clients get the message of a `GraphQLException` that a resolver throws. Anything else may hold SQL, file paths or other secrets, so its message is "Internal server error". Log the original:
+
+```dart
+} on GraphQLException catch (e) {
+  for (var error in e.errors) {
+    if (error.originalError != null) {
+      log.severe('A resolver failed', error.originalError, error.stackTrace);
+    }
+  }
+  print(e.toJson());
+}
+```
+
+For the events of a subscription, which are JSON, `GraphQL.errorsOf(event)` gives these errors. During development, `GraphQL(schema, showInternalErrors: true)` gives clients the original messages.
+
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 
 HTTP handling, like `graphQLHttp` in `graphql-js`, is not included, as it depends on the framework you use. The `graphQLHttp` of `package:angel3_graphql` is an example: [`graphql_http.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/angel_graphql/lib/src/graphql_http.dart)

@@ -7,6 +7,7 @@ import 'package:angel3_framework/http.dart';
 import 'package:angel3_graphql/angel3_graphql.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
 /// A WebSocket client of the test server, of JSON messages.
@@ -46,6 +47,7 @@ void main() {
   late AngelHttp http;
   late Uri uri;
   late StreamController<int> ticks;
+  late List<Object?> logged;
 
   setUp(() async {
     ticks = StreamController<int>.broadcast();
@@ -70,6 +72,30 @@ void main() {
               graphQLInt,
               resolve: (_, _) => ticks.stream.map((n) => {'tick': n}),
             ),
+            field('fails', graphQLString, resolve: (_, _) => throw 'secret'),
+            field(
+              'forbidden',
+              graphQLString,
+              resolve: (_, _) =>
+                  throw AngelHttpException.forbidden(message: 'Not yours'),
+            ),
+            field(
+              'event',
+              objectType(
+                'Event',
+                fields: [
+                  field('a', graphQLString, resolve: (_, _) => throw 'secret'),
+                  field(
+                    'b',
+                    graphQLString,
+                    resolve: (_, _) => throw AngelHttpException.forbidden(
+                      message: 'Not yours',
+                    ),
+                  ),
+                ],
+              ),
+              resolve: (_, _) => Stream.value({'event': Object()}),
+            ),
             field(
               'path',
               graphQLString,
@@ -82,7 +108,10 @@ void main() {
       ),
     );
 
-    var app = Angel();
+    logged = [];
+    var logger = Logger.detached('test')
+      ..onRecord.listen((record) => logged.add(record.error));
+    var app = Angel(logger: logger);
     app.get(
       '/ws',
       graphQLWS(
@@ -284,5 +313,42 @@ void main() {
       ..send({'type': 'connection_terminate'})
       ..send({'type': 'connection_terminate'});
     expect(await client.closed(), isNotNull);
+  });
+
+  test('what resolvers throw is logged, and not told to the client', () async {
+    for (var (protocol, start) in [
+      ('graphql-transport-ws', 'subscribe'),
+      ('graphql-ws', 'start'),
+    ]) {
+      logged.clear();
+      var client = await connect([protocol]);
+      client.send({'type': 'connection_init'});
+      expect((await client.next())['type'], 'connection_ack');
+
+      Future<String> response(String field) async {
+        client.send({
+          'id': field,
+          'type': start,
+          'payload': {'query': 'subscription { $field }'},
+        });
+        var message = await client.next();
+        // Until its end; an `error` is the end itself.
+        if (message['type'] != 'error') await client.next();
+        return json.encode(message['payload']);
+      }
+
+      for (var field in ['fails', 'event { a }']) {
+        expect(
+          await response(field),
+          allOf(contains('Internal server error'), isNot(contains('secret'))),
+        );
+      }
+      expect(logged, ['secret', 'secret']);
+      for (var field in ['forbidden', 'event { b }']) {
+        expect(await response(field), contains('"Not yours"'));
+      }
+      expect(logged, hasLength(2));
+      await client.close();
+    }
   });
 }

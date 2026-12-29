@@ -271,7 +271,10 @@ void main() {
     expect(data['type'], 'data');
     expect(data['payload'], {
       'errors': [
-        containsPair('path', ['boom']),
+        allOf(
+          containsPair('path', ['boom']),
+          containsPair('message', 'Internal server error'),
+        ),
       ],
       'data': {'hello': 'world', 'boom': null},
     });

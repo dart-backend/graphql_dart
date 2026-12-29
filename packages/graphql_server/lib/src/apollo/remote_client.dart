@@ -65,12 +65,12 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
   static String _encode(Map message) {
     try {
       return json.encode(message);
-    } on JsonUnsupportedObjectError catch (e) {
+    } on JsonUnsupportedObjectError {
       return json.encode({
         ...message,
         'payload': {
           'errors': [
-            {'message': 'The result cannot be written as JSON: $e'},
+            {'message': 'The result cannot be written as JSON.'},
           ],
         },
       });

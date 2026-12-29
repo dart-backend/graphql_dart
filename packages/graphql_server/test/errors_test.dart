@@ -41,6 +41,12 @@ fragment TypeRef on __Type {
 }
 ''';
 
+/// A type whose only field is resolved by [resolve].
+GraphQLObjectType _failing(String Function() resolve) => objectType(
+  'Failing',
+  fields: [field('meow', graphQLString, resolve: (_, _) => resolve())],
+);
+
 void main() {
   var calls = <String>[];
   setUp(calls.clear);
@@ -342,7 +348,7 @@ void main() {
       expect(e.toJson(), {
         'errors': [
           {
-            'message': 'Bad state: boom',
+            'message': 'Internal server error',
             'locations': [
               {'line': 1, 'column': 6},
             ],
@@ -353,6 +359,122 @@ void main() {
       });
       expect(e.errors.single.originalError, isA<StateError>());
       expect(e.errors.single.stackTrace, isNotNull);
+    });
+
+    test(
+      'has the message of what was thrown with showInternalErrors',
+      () async {
+        var graphQL = GraphQL(
+          graphQLSchema(
+            queryType: objectType(
+              'Query',
+              fields: [
+                field('fails', graphQLString, resolve: (_, _) => boom()),
+              ],
+            ),
+          ),
+          showInternalErrors: true,
+        );
+        await expectLater(
+          graphQL.parseAndExecute('{ fails }'),
+          throwsA(
+            isA<GraphQLException>().having(
+              (e) => e.errors.single.message,
+              'message',
+              'Bad state: boom',
+            ),
+          ),
+        );
+      },
+    );
+
+    test('does not tell the value that was wrong', () async {
+      const secret = 'secret';
+      var graphQL = GraphQL(
+        graphQLSchema(
+          queryType: objectType(
+            'Query',
+            fields: [
+              field(
+                'list',
+                listOf<dynamic, dynamic>(user),
+                resolve: (_, _) => secret,
+              ),
+              field<dynamic, dynamic>(
+                'number',
+                graphQLInt,
+                resolve: (_, _) => secret,
+              ),
+              field<dynamic, dynamic>(
+                'animal',
+                GraphQLUnionType('Animal', [cat, dog]),
+                resolve: (_, _) => {'password': secret},
+              ),
+            ],
+          ),
+        ),
+      );
+      for (var query in [
+        '{ list { name } }',
+        '{ number }',
+        '{ animal { __typename } }',
+      ]) {
+        try {
+          await graphQL.parseAndExecute(query);
+          fail('Succeeded: $query');
+        } on GraphQLException catch (e) {
+          expect('${e.toJson()}', isNot(contains(secret)), reason: query);
+          expect('${e.errors.single.originalError}', contains(secret));
+        }
+      }
+    });
+
+    test('in a subscription has its original error', () async {
+      var graphQL = GraphQL(
+        graphQLSchema(
+          queryType: objectType('Query', fields: [field('a', graphQLString)]),
+          subscriptionType: objectType(
+            'Subscription',
+            fields: [
+              field(
+                'event',
+                _failing(boom),
+                resolve: (_, _) => Stream.value({'event': Object()}),
+              ),
+              field('starts', graphQLString, resolve: (_, _) => boom()),
+              field(
+                'stream',
+                graphQLString,
+                resolve: (_, _) =>
+                    Stream<Map<String, dynamic>>.error(StateError('boom')),
+              ),
+            ],
+          ),
+        ),
+      );
+      final internal = throwsA(
+        isA<GraphQLException>()
+            .having((e) => '$e', 'text', isNot(contains('boom')))
+            .having(
+              (e) => e.errors.single.originalError,
+              'originalError',
+              isA<StateError>(),
+            ),
+      );
+      Future<Stream> run(String text) async =>
+          await graphQL.parseAndExecute(text) as Stream;
+
+      var event = await (await run('subscription { event { meow } }')).single;
+      expect(event['errors'][0]['message'], 'Internal server error');
+      var error = GraphQL.errorsOf(event as Map<String, dynamic>).single;
+      expect(error.originalError, isA<StateError>());
+      expect(error.stackTrace, isNotNull);
+
+      await expectLater(run('subscription { starts }'), internal);
+      await expectLater(
+        run('subscription { stream }').then((s) => s.toList()),
+        internal,
+      );
     });
 
     test('keeps the message of a GraphQLException', () async {

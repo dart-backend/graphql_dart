@@ -130,8 +130,8 @@ class GraphQLExceptionError {
   /// list indices, such as `['users', 0, 'name']`; `null` if no field did.
   final List<Object>? path;
 
-  /// What a resolver threw, if it was not a [GraphQLException], for logging. It
-  /// is not part of [toJson].
+  /// What a resolver threw, if it was not a [GraphQLException], or what is wrong
+  /// with its value, for logging. It is not part of [toJson].
   final Object? originalError;
 
   /// Where [originalError] was thrown.

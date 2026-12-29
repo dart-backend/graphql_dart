@@ -5,6 +5,7 @@
 ### Breaking changes in 10.1.0
 
 * **Breaking:** Responses follow `graphql_server2` 9.1.0: invalid requests, such as those with unknown fields or arguments, are errors, a field that fails leaves the `data` of the others, and locations count from 1. See its change log.
+* **Breaking:** Clients get "Internal server error" for what a resolver throws, unless it is a `GraphQLException` or `AngelHttpException`. The original is logged, now also by `graphQLWS`. Set `showInternalErrors` of `GraphQL` during development to give it to clients.
 
 ### New in 10.1.0
 
@@ -21,6 +22,7 @@
 * **Services:** With a custom `idField`, the id is no longer also part of the service's query.
 * **Services:** `resolveViaServiceIndex` and `resolveViaServiceFindOne` pass on the arguments `id` and `data` in the query, where they were ignored.
 * **Requests:** An `operationName` that is `null` or empty, as some clients send, is accepted.
+* **WebSockets:** The message of an `AngelHttpException` is given to clients, as `graphQLHttp` does.
 * **WebSockets:** `connection_terminate`, of the older protocol, closes the WebSocket.
 * **Security:** Requires `graphql_server2` 9.1.0, where a query, even by GET, can no longer run a mutation through the type of a variable.
 

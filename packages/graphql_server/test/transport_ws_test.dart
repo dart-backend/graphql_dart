@@ -30,11 +30,13 @@ class _Server extends TransportWSServer {
     Map<String, dynamic>? variables,
     String? operationName,
     Map<String, dynamic>? extensions,
-  }) => graphQL.parseAndExecute(
-    query,
-    variableValues: variables ?? const {},
-    operationName: operationName,
-  );
+  }) => query == 'throw'
+      ? throw StateError('secret')
+      : graphQL.parseAndExecute(
+          query,
+          variableValues: variables ?? const {},
+          operationName: operationName,
+        );
 }
 
 /// A client of a [_Server], over an in-memory channel.
@@ -441,5 +443,25 @@ void main() {
     expect(await received, ['a']);
     // Dropped, or an error for the sender, but not an uncaught one.
     await text.sink.close();
+  });
+
+  test('only errors meant for the client are told to it', () async {
+    var client = _Client(graphQL);
+    await client.connect();
+    for (var (query, message) in [
+      ('throw', 'Internal server error'),
+      ('{ hello(name: 1) }', startsWith('Type coercion error')),
+      ('{ § }', isNot('Internal server error')),
+    ]) {
+      client.send({
+        'id': '1',
+        'type': 'subscribe',
+        'payload': {'query': query},
+      });
+      var error = await client.next();
+      expect(error['type'], 'error', reason: query);
+      expect(error['payload'][0]['message'], message, reason: query);
+    }
+    client.disconnect();
   });
 }

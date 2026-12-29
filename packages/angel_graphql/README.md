@@ -197,6 +197,16 @@ The page loads GraphiQL 4 and React 18 from unpkg, pinned to exact versions and 
 
 WebSockets are served over HTTP/1.1.
 
+## Errors
+
+Clients get the message of a `GraphQLException` or `AngelHttpException` that a resolver throws:
+
+```dart
+resolve: (_, args) => throw GraphQLException.fromMessage('Out of stock'),
+```
+
+Anything else may hold SQL, file paths or other secrets, so clients get "Internal server error", and the original goes to `app.logger`. During development, `GraphQL(schema, showInternalErrors: true)` gives clients the original messages.
+
 ## Using Services
 
 In Angel, a `Service` implements CRUD operations, and is the database interface of an application. `package:angel3_graphql` resolves fields with services: in the example above, `resolveViaServiceIndex`, `resolveViaServiceRead` and `resolveViaServiceCreate`. In all, there are:

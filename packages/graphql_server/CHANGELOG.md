@@ -10,6 +10,7 @@
 * **Breaking:** Different fields, or one field with different arguments, cannot share a response key, as in `{ create(n: 1) create(n: 2) }`. Give them aliases.
 * **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved, also the later ones of a mutation. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
 * **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
+* **Breaking:** Its message is "Internal server error", as the original may hold secrets such as SQL or file paths. Throw a `GraphQLException` for messages to clients, or set the new `showInternalErrors` of `GraphQL` during development.
 * **Breaking:** The locations of errors count from 1, instead of 0.
 
 ### New in 9.1.0
@@ -18,11 +19,13 @@
 * The whole public API is documented.
 * Errors have the `path` of the field that failed.
 * Introspection has the newer fields that tools ask for, such as `specifiedByURL` and `isRepeatable`, and lists `@skip`, `@include` and `@jsonpath`.
+* `GraphQL.errorsOf` gives the errors of a subscription's event with their `originalError`, for logging.
 * `textChannel` gives the text messages of a WebSocket to a `TransportWSServer` or `RemoteClient`. Use it instead of `webSocket.cast<String>()`, which kept the server from closing the connection.
 
 ### Fixes in 9.1.0
 
 * **Security:** A variable of an object type, as in `query ($m: Mutation = {wipe: true})`, is rejected, where it ran the resolvers of that type, even of mutations in a query.
+* **Security:** Errors no longer quote a value that a resolver returned and does not fit its type.
 * **Security:** A request can no longer read `globalVariables` as variables, such as `$__requestctx`. Resolvers still find them among their arguments.
 * **Subscriptions:** The resolver of a subscription finds `globalVariables`, such as `__requestctx`, among its arguments, as other resolvers do.
 * **Variables:** A variable of another type than its argument is rejected, such as an `Int` for a `String`, or an `Int` for a `Float`. `ID` and `String` stay interchangeable.

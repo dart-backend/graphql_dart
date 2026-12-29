@@ -9,6 +9,8 @@ import 'package:graphql_parser2/graphql_parser2.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
 
+import 'errors.dart';
+
 /// The content type of a request whose body is the query itself.
 final ContentType graphQlContentType = ContentType('application', 'graphql');
 
@@ -78,37 +80,15 @@ void _setFile(Map<String, dynamic> variables, Object? path, UploadedFile file) {
   }
 }
 
-void _log(RequestContext req, Object error, StackTrace? stackTrace) =>
-    req.app?.logger.severe(
-      'An error occurred while processing GraphQL query at ${req.uri}.',
-      error,
-      stackTrace,
+/// The JSON value of [text], the field [name] of the request.
+Object? _decode(String text, String name) {
+  try {
+    return json.decode(text);
+  } on FormatException catch (e) {
+    throw AngelHttpException.badRequest(
+      message: '"$name" is not valid JSON: ${e.message}.',
     );
-
-/// Logs what the resolvers of [e] threw, except an [AngelHttpException], which
-/// is meant for the client: its message and errors are given instead.
-GraphQLException _withoutOriginals(RequestContext req, GraphQLException e) {
-  var errors = <GraphQLExceptionError>[];
-  for (var error in e.errors) {
-    var original = error.originalError;
-    if (original is AngelHttpException) {
-      for (var message in [original.message, ...original.errors]) {
-        errors.add(
-          GraphQLExceptionError(
-            message,
-            locations: error.locations,
-            path: error.path,
-          ),
-        );
-      }
-      continue;
-    }
-    if (original != null) _log(req, original, error.stackTrace);
-    errors.add(error);
   }
-  return e.hasData
-      ? GraphQLException.withData(errors, e.data)
-      : GraphQLException(errors);
 }
 
 /// A [RequestHandler] that serves a spec-compliant GraphQL backend.
@@ -125,6 +105,10 @@ GraphQLException _withoutOriginals(RequestContext req, GraphQLException e) {
 /// with status 400. Set [requirePreflight] to `false` to accept requests
 /// without it, if clients are not authenticated by cookies or anything else
 /// that browsers send by themselves.
+///
+/// The client gets the message of a [GraphQLException] or [AngelHttpException]
+/// that a resolver throws. Anything else is logged, and is an "Internal server
+/// error" for the client, unless [GraphQL.showInternalErrors] is set.
 RequestHandler graphQLHttp(
   GraphQL graphQL, {
   Function(RequestContext, ResponseContext, Stream<Map<String, dynamic>>)?
@@ -144,7 +128,7 @@ RequestHandler graphQLHttp(
             'The GraphQL backend returned a Stream, but no `onSubscription` callback was provided.',
           );
         } else {
-          return await onSubscription(req, res, result);
+          return await onSubscription(req, res, eventsForClient(req, result));
         }
       }
 
@@ -170,7 +154,9 @@ RequestHandler graphQLHttp(
       }
       if (variables == null) {
         var given = map['variables'];
-        if (given is String) given = given.isEmpty ? null : json.decode(given);
+        if (given is String) {
+          given = given.isEmpty ? null : _decode(given, 'variables');
+        }
         if (given != null && given is! Map) {
           throw AngelHttpException.badRequest(
             message: '"variables" must be a JSON object.',
@@ -221,7 +207,7 @@ RequestHandler graphQLHttp(
           message: 'Missing "operations" field.',
         );
       }
-      var operation = json.decode(operations);
+      var operation = _decode(operations, 'operations');
       if (operation is! Map) {
         throw AngelHttpException.badRequest(
           message: '"operations" field must decode to a JSON object.',
@@ -235,9 +221,13 @@ RequestHandler graphQLHttp(
       }
       var variables = foldToStringDynamic(given as Map?);
 
-      var map = fields.containsKey('map')
-          ? json.decode(fields['map'] as String)
-          : const {};
+      var mapText = fields['map'];
+      if (mapText != null && mapText is! String) {
+        throw AngelHttpException.badRequest(
+          message: '"map" field must be a string.',
+        );
+      }
+      var map = mapText is String ? _decode(mapText, 'map') : const {};
       if (map is! Map) {
         throw AngelHttpException.badRequest(
           message: '"map" field must decode to a JSON object.',
@@ -318,10 +308,12 @@ RequestHandler graphQLHttp(
     } on SyntaxError catch (e) {
       return GraphQLException.fromSourceSpan(e.message, e.span!).toJson();
     } on GraphQLException catch (e) {
-      return _withoutOriginals(req, e).toJson();
+      return exceptionForClient(req, e).toJson();
     } catch (e, st) {
-      _log(req, e, st);
-      return GraphQLException.fromMessage(e.toString()).toJson();
+      logError(req, e, st);
+      return GraphQLException.fromMessage(
+        graphQL.showInternalErrors ? e.toString() : 'Internal server error',
+      ).toJson();
     }
   };
 }

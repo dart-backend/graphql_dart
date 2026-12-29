@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:graphql_schema2/graphql_schema2.dart';
 
+import '../client_exception.dart';
 import 'remote_client.dart';
 import 'transport.dart';
 
@@ -42,7 +43,7 @@ abstract class Server {
             if (msg.payload is Map) {
               connectionParams = msg.payload as Map?;
             } else if (msg.payload != null) {
-              throw FormatException(
+              throw GraphQLException.fromMessage(
                 '${msg.type} payload must be a map (object).',
               );
             }
@@ -70,7 +71,9 @@ abstract class Server {
             if (e == false) {
               _reportError('The connection was rejected.');
             } else {
-              _reportError(e.toString());
+              _reportError(
+                clientExceptionOf(e).errors.map((e) => e.message).join(' '),
+              );
             }
           } finally {
             _connecting = null;
@@ -203,10 +206,8 @@ abstract class Server {
   bool _isActive(String id, _Operation operation) =>
       !_ended && identical(_operations[id], operation);
 
-  /// The response of [e]: that of a [GraphQLException], or its message.
-  Map<String, dynamic> _responseOf(Object e) =>
-      (e is GraphQLException ? e : GraphQLException.fromMessage(e.toString()))
-          .toJson();
+  /// The response of [e], without the message of an internal error.
+  Map<String, dynamic> _responseOf(Object e) => clientExceptionOf(e).toJson();
 
   void _send(String id, _Operation operation, Object? payload) {
     if (_isActive(id, operation)) {
@@ -260,6 +261,9 @@ abstract class Server {
 
   /// Runs an operation. The data of the result may be a [Stream], for a
   /// subscription.
+  ///
+  /// If it throws anything but a [GraphQLException], the client is only told
+  /// that there was an internal error: catch and log it here.
   FutureOr<GraphQLResult> onOperation(
     String? id,
     String query, [
