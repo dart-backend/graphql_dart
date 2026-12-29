@@ -324,6 +324,7 @@ class GraphQLObjectType
         other.name == name &&
         other.description == description &&
         other.isInterface == isInterface &&
+        other.polymorphicName == polymorphicName &&
         _compareOnce(
           this,
           other,
@@ -346,7 +347,7 @@ class GraphQLObjectType
   @override
   // Fields are left out: hashing them would recurse forever on self-referencing
   // types. Equal objects still share these values, so they hash equally.
-  int get hashCode => hash3(name, description, isInterface);
+  int get hashCode => hash4(name, description, isInterface, polymorphicName);
 }
 
 /// A test of whether a value is a [T], for [GraphQLObjectType.isTypeOf].

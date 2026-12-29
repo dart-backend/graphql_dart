@@ -16,13 +16,17 @@ abstract class Server {
 
   /// How often to send a keep-alive message once connected, if at all.
   final Duration? keepAliveInterval;
+
+  /// How long to wait for a `connection_init` before closing the connection;
+  /// forever, if `null`.
+  final Duration? connectionInitWaitTimeout;
   final Completer _done = Completer();
   StreamSubscription<OperationMessage>? _sub;
   bool _init = false, _ended = false;
 
   /// Completes when the running [onConnect] is done.
   Completer<void>? _connecting;
-  Timer? _timer;
+  Timer? _timer, _initTimer;
 
   /// The running operations, by id, so that `stop` and the end of the
   /// connection can cancel them.
@@ -32,11 +36,22 @@ abstract class Server {
   Future get done => _done.future;
 
   /// Starts serving [client].
-  Server(this.client, {this.keepAliveInterval}) {
+  Server(
+    this.client, {
+    this.keepAliveInterval,
+    this.connectionInitWaitTimeout,
+  }) {
+    if (connectionInitWaitTimeout case var timeout?) {
+      _initTimer = Timer(
+        timeout,
+        () => _reject('The connection was not initialised in time.'),
+      );
+    }
     _sub = client.stream.listen(
       (msg) async {
         if (msg.type == OperationMessage.gqlConnectionInit) {
           if (_init || _connecting != null) return;
+          _initTimer?.cancel();
           var connecting = _connecting = Completer<void>();
           try {
             Map? connectionParams;
@@ -68,13 +83,11 @@ abstract class Server {
               });
             }
           } catch (e) {
-            if (e == false) {
-              _reportError('The connection was rejected.');
-            } else {
-              _reportError(
-                clientExceptionOf(e).errors.map((e) => e.message).join(' '),
-              );
-            }
+            await _reject(
+              e == false
+                  ? 'The connection was rejected.'
+                  : clientExceptionOf(e).errors.map((e) => e.message).join(' '),
+            );
           } finally {
             _connecting = null;
             connecting.complete();
@@ -238,12 +251,21 @@ abstract class Server {
     if (_ended) return;
     _ended = true;
     _timer?.cancel();
+    _initTimer?.cancel();
     for (var operation in _operations.values) {
       operation.cancel();
     }
     _operations.clear();
     await _sub?.cancel();
     if (!_done.isCompleted) _done.complete();
+  }
+
+  /// Tells the client why it is not accepted, and closes the connection.
+  Future<void> _reject(String message) async {
+    if (_ended) return;
+    _reportError(message);
+    await _end();
+    client.close();
   }
 
   void _reportError(String message) {
@@ -257,6 +279,9 @@ abstract class Server {
 
   /// Decides whether to accept the connection, given the payload of its
   /// `connection_init`, such as credentials.
+  ///
+  /// If it returns `false` or throws, the client is told, and the connection is
+  /// closed.
   FutureOr<bool> onConnect(RemoteClient client, [Map? connectionParams]);
 
   /// Runs an operation. The data of the result may be a [Stream], for a

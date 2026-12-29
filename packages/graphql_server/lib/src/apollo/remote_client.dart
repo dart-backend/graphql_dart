@@ -9,8 +9,10 @@ import 'transport.dart';
 class RemoteClient extends StreamChannelMixin<OperationMessage> {
   /// The JSON objects of the connection.
   final StreamChannel<Map> channel;
+
+  /// Synchronous, so that messages sent before [close] are not lost.
   final StreamChannelController<OperationMessage> _ctrl =
-      StreamChannelController();
+      StreamChannelController(sync: true);
 
   /// Creates a client of a [channel] of decoded JSON objects.
   RemoteClient.withoutJson(this.channel) {
@@ -92,7 +94,7 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
   @override
   Stream<OperationMessage> get stream => _ctrl.foreign.stream;
 
-  /// Closes the connection.
+  /// Closes the connection, after the messages already sent.
   void close() {
     channel.sink.close();
     _ctrl.local.sink.close();

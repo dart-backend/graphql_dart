@@ -39,8 +39,8 @@ typedef GraphQLWSConnectHandler = FutureOr<bool> Function(
 ///   the client asks for none.
 ///
 /// [onConnect] decides whether to accept a connection; all are accepted by
-/// default. With `graphql-transport-ws`, a client that sends no
-/// `connection_init` within [connectionInitWaitTimeout] is disconnected.
+/// default. A client that is not accepted, or sends no `connection_init`
+/// within [connectionInitWaitTimeout], is disconnected.
 /// [keepAliveInterval] sets how often to send a keep-alive message.
 ///
 /// A web page of another site can open a WebSocket with its visitor's cookies,
@@ -123,7 +123,8 @@ RequestHandler graphQLWS(
         stw.RemoteClient(text),
         run,
         onConnect,
-        keepAliveInterval,
+        keepAliveInterval: keepAliveInterval,
+        connectionInitWaitTimeout: connectionInitWaitTimeout,
       );
       await server.done;
     }
@@ -215,9 +216,10 @@ class _LegacyServer extends stw.Server {
   _LegacyServer(
     super.client,
     this.run,
-    this.connect,
-    Duration? keepAliveInterval,
-  ) : super(keepAliveInterval: keepAliveInterval);
+    this.connect, {
+    super.keepAliveInterval,
+    super.connectionInitWaitTimeout,
+  });
 
   @override
   FutureOr<bool> onConnect(stw.RemoteClient client, [Map? connectionParams]) =>

@@ -68,6 +68,8 @@ Clients get the message of a `GraphQLException` that a resolver throws. Anything
 
 For the events of a subscription, which are JSON, `GraphQL.errorsOf(event)` gives these errors. During development, `GraphQL(schema, showInternalErrors: true)` gives clients the original messages.
 
+A request that selects more than 50,000 fields is rejected before it runs, as a short one can select millions through fragments that use each other. Set `maxFields` of `GraphQL` for another limit. The fields of a list count once, however long the list is, so limit the length of lists in your resolvers.
+
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 
 HTTP handling, like `graphQLHttp` in `graphql-js`, is not included, as it depends on the framework you use. The `graphQLHttp` of `package:angel3_graphql` is an example: [`graphql_http.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/angel_graphql/lib/src/graphql_http.dart)
@@ -80,6 +82,8 @@ A field's `resolve` callback gets its parent value and its arguments. A field wi
 * pass a `defaultFieldResolver` to `GraphQL`, which resolves the fields that have no resolver.
 
 A field that can be resolved neither way is an error that names the field, rather than `null`.
+
+For a union or interface, return a model object whose type has an `isTypeOf`, or a `Map` with the fields of only one of the types. A `Map` can also name its type: `{'__typename': 'Dog', 'name': 'Rex'}`.
 
 Values are converted to their GraphQL type when they are output: a `DateTime`, or an ISO 8601 string such as those a `MapService` stores, for a `Date`; a Dart enum value for an enum. Arguments and variables are validated against their types, and an `Int` is accepted where a `Float` is expected, an integer for an `ID`, and a single value for a list.
 
@@ -146,7 +150,7 @@ Use `textChannel` rather than `webSocket.cast<String>()`, which would keep the s
 
 The server acknowledges connections (override `onConnect` to authenticate them), answers pings, stops an operation when the client completes it or the connection ends, and closes the connection with the protocol's close codes when it is broken, such as an operation before the connection is acknowledged.
 
-For the older protocol, extend the `Server` class in the same way. This is how `graphQLWS` in `package:angel3_graphql` serves one WebSocket with it:
+For the older protocol, extend the `Server` class in the same way, and give it a `connectionInitWaitTimeout` to close connections that send nothing. This is how `graphQLWS` in `package:angel3_graphql` serves one WebSocket with it:
 
 ```dart
 var channel = IOWebSocketChannel(socket);

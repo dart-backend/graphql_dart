@@ -12,6 +12,8 @@
 * **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
 * **Breaking:** Its message is "Internal server error", as the original may hold secrets such as SQL or file paths. Throw a `GraphQLException` for messages to clients, or set the new `showInternalErrors` of `GraphQL` during development.
 * **Breaking:** An `Int` of more than 32 bits is an error, with `graphql_schema2` 9.0.0.
+* **Breaking:** A request that selects more than 50,000 fields, counting those of a fragment each time it is used, is rejected. Set the new `maxFields` of `GraphQL` for another limit.
+* **Breaking:** So is an introspection request that nests lists such as `fields` and `interfaces` more than two deep. Tools such as GraphiQL do not.
 * **Breaking:** `visitedFragments` of `GraphQL.collectFields` is a `Set`, for subclasses that override it.
 * **Breaking:** The locations of errors count from 1, instead of 0.
 
@@ -27,6 +29,9 @@
 ### Fixes in 9.1.0
 
 * **Security:** A variable of an object type, as in `query ($m: Mutation = {wipe: true})`, is rejected, where it ran the resolvers of that type, even of mutations in a query.
+* **Security:** A request of 1 KB, whose fragments or introspection fields multiply, can no longer block the server for minutes, with the limits above.
+* **Security:** `textChannel` drops a message sent as the server closes the WebSocket, where it threw an uncaught error, which a client could use to end the server.
+* **Security:** With the older WebSocket protocol, a connection that `onConnect` rejects is closed. The new `connectionInitWaitTimeout` of its `Server` closes one that sends no `connection_init`.
 * **Security:** A request with thousands of fragments no longer blocks the server for seconds.
 * **Security:** Errors no longer quote a value that a resolver returned and does not fit its type.
 * **Security:** A request can no longer read `globalVariables` as variables, such as `$__requestctx`. Resolvers still find them among their arguments.
@@ -51,7 +56,11 @@
 * **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.
 * **`@jsonpath`:** A variable is read anew for each event of a subscription, where it kept the value of the first.
 * **`@jsonpath`:** A variable takes its default if its path ends at a `null` or a list.
+* **`@jsonpath`:** A variable whose path ends at a `null` no longer takes the value of another field.
+* **`@jsonpath`:** `@skip` and `@include` are errors if their variable has no value, where they were ignored.
 * **`@jsonpath`:** A path can go through a non-null object field.
+* **Unions and interfaces:** A `Map` that fits several types of a union can name its type as `__typename`. Without it, the error says so.
+* **Variables:** A list given as a variable has the Dart type of its argument, such as `List<String>`, as a literal has.
 * **Unions and interfaces:** A `Map` returned for an interface is never taken for an interface that extends it.
 * **Variables:** A scalar of the schema named `DateTime` is used for variables too, instead of the built-in `Date`.
 * **Directives:** Types that only the arguments of directives use are known, as variables and in introspection.

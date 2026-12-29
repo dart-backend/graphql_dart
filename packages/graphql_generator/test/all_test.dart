@@ -262,4 +262,46 @@ class Item {
     expect(code, contains('Types.id()'));
     expect(await compileErrors(source), isEmpty);
   }, timeout: timeout);
+
+  test('links a type to the interfaces of its superclasses', () async {
+    const source = '''
+@graphQLClass
+abstract class Node {
+  String? id;
+}
+
+@graphQLClass
+abstract class Animal implements Node {
+  String? name;
+}
+
+class Base implements Node {
+  @override
+  String? id;
+}
+
+@graphQLClass
+class Dog extends Animal {
+  @override
+  String? id;
+}
+
+@graphQLClass
+class Puppy extends Dog {}
+
+@graphQLClass
+class Item extends Base {}
+''';
+    var code = (await generate(source)).replaceAll(RegExp(r'\s'), '');
+    String interfacesOf(String name) =>
+        RegExp("objectType\\('$name'.*?interfaces:\\[(.*?)\\]")
+            .firstMatch(code)!
+            .group(1)!
+            .replaceAll(RegExp(r',$'), '');
+    expect(interfacesOf('Animal'), 'nodeGraphQLType');
+    expect(interfacesOf('Dog'), 'animalGraphQLType');
+    expect(interfacesOf('Puppy'), 'animalGraphQLType');
+    expect(interfacesOf('Item'), 'nodeGraphQLType');
+    expect(await compileErrors(source), isEmpty);
+  }, timeout: timeout);
 }

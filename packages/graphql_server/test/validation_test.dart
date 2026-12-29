@@ -584,6 +584,203 @@ void main() {
       {'at': '2020-01-02 00:00:00.000Z'},
     );
   });
+
+  group('a request that selects too much', () {
+    late GraphQLObjectType deep;
+    deep = objectType(
+      'Deep',
+      fields: [field('n', graphQLInt, resolve: (_, _) => 1)],
+    );
+    deep.fields.add(field('self', deep, resolve: (_, _) => Object()));
+    GraphQL of({int? maxFields = 50000}) => GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [field('deep', deep, resolve: (_, _) => Object())],
+        ),
+      ),
+      maxFields: maxFields,
+    );
+
+    /// Doubles the selected fields with each of [levels].
+    String doubling(int levels) => [
+      '{ deep { ...F0 } }',
+      for (var i = 0; i < levels; i++)
+        'fragment F$i on Deep { a: self { ...F${i + 1} } '
+            'b: self { ...F${i + 1} } }',
+      'fragment F$levels on Deep { n }',
+    ].join(' ');
+
+    Matcher fails(String message) => throwsA(
+      isA<GraphQLException>().having(
+        (e) => e.errors.single.message,
+        'message',
+        contains(message),
+      ),
+    );
+
+    test('through fragments, is rejected at once', () async {
+      // More levels than an int could count.
+      for (var levels in [18, 100]) {
+        var watch = Stopwatch()..start();
+        await expectLater(
+          of().parseAndExecute(doubling(levels)),
+          fails('selects more than 50000 fields'),
+        );
+        expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+      }
+      expect(await of().parseAndExecute(doubling(5)), isMap);
+    });
+
+    test('has a limit that can be changed', () async {
+      // `deep`, `a` and `b`, and `n` in each.
+      var query = doubling(1);
+      expect(await of(maxFields: 5).parseAndExecute(query), {
+        'deep': {
+          'a': {'n': 1},
+          'b': {'n': 1},
+        },
+      });
+      await expectLater(
+        of(maxFields: 4).parseAndExecute(query),
+        fails('selects more than 4 fields'),
+      );
+      expect(await of(maxFields: null).parseAndExecute(doubling(8)), isMap);
+    });
+
+    test('counts fields that are merged once', () async {
+      const query =
+          '{ deep { ...A ...B n } deep { ...A } } '
+          'fragment A on Deep { n } fragment B on Deep { ...A n }';
+      expect(await of(maxFields: 2).parseAndExecute(query), {
+        'deep': {'n': 1},
+      });
+    });
+
+    test('by nesting the lists of introspection, is rejected', () async {
+      const nested = 'fields { type { ofType { fields { name } } } }';
+      expect(
+        await of().parseAndExecute('{ __type(name: "Deep") { $nested } }'),
+        isMap,
+      );
+      for (var query in [
+        '{ __type(name: "Deep") { fields { type { $nested } } } }',
+        '{ __schema { types { ...T } } } '
+            'fragment T on __Type { possibleTypes { ofType { ...U } } } '
+            'fragment U on __Type { x: interfaces { $nested } }',
+      ]) {
+        await expectLater(of().parseAndExecute(query), fails('too deep'));
+      }
+    });
+
+    test('does not include fields of the schema named so', () async {
+      late GraphQLObjectType form;
+      form = objectType(
+        'Form',
+        fields: [field('id', graphQLString, resolve: (_, _) => 'f')],
+      );
+      form.fields.add(
+        field('fields', listOf(form), resolve: (_, _) => [Object()]),
+      );
+      var graphQL = GraphQL(
+        graphQLSchema(
+          queryType: objectType(
+            'Query',
+            fields: [field('form', form, resolve: (_, _) => Object())],
+          ),
+        ),
+      );
+      expect(
+        await graphQL.parseAndExecute(
+          '{ form { fields { fields { fields { id } } } } }',
+        ),
+        isMap,
+      );
+    });
+  });
+
+  group('a Map that fits several types of a union', () {
+    var cat = objectType(
+      'Cat',
+      fields: [field('name', graphQLString), field('lives', graphQLInt)],
+    );
+    var dog = objectType(
+      'Dog',
+      fields: [field('name', graphQLString), field('tricks', graphQLInt)],
+    );
+    Future<Object?> pet(Map<String, Object?> value) => GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field(
+              'pet',
+              GraphQLUnionType('Pet', [cat, dog]),
+              resolve: (_, _) => value,
+            ),
+          ],
+        ),
+      ),
+    ).parseAndExecute('{ pet { __typename ... on Dog { name } } }');
+
+    test('is of the type that its __typename names', () async {
+      expect(await pet({'__typename': 'Dog', 'name': 'Rex'}), {
+        'pet': {'__typename': 'Dog', 'name': 'Rex'},
+      });
+      expect(await pet({'__typename': 'Cat', 'name': 'Tom'}), {
+        'pet': {'__typename': 'Cat'},
+      });
+    });
+
+    test('is a clear error without one', () async {
+      await expectLater(
+        pet({'name': 'Rex'}),
+        throwsA(
+          isA<GraphQLException>().having(
+            (e) => e.errors.single.message,
+            'message',
+            allOf(contains('fits "Cat" and "Dog"'), contains('__typename')),
+          ),
+        ),
+      );
+    });
+  });
+
+  test('types that differ only in polymorphicName are kept apart', () async {
+    var node = objectType(
+      'Node',
+      isInterface: true,
+      fields: [field('name', graphQLString)],
+    );
+    for (var name in ['A', 'B']) {
+      GraphQLObjectType('Thing', null, polymorphicName: name)
+        ..fields.add(field('name', graphQLString))
+        ..inheritFrom(node);
+    }
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field(
+              'node',
+              node,
+              resolve: (_, _) => {'__typename': 'B', 'name': 'x'},
+            ),
+          ],
+        ),
+      ),
+      customTypes: node.possibleTypes,
+    );
+    expect(
+      await graphQL.parseAndExecute(
+        '{ node { ... on A { a: name } ... on B { b: name } } }',
+      ),
+      {
+        'node': {'b': 'x'},
+      },
+    );
+  });
 }
 
 class _Fragile extends GraphQLScalarType<String, String> {

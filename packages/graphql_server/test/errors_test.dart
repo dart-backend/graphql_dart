@@ -293,7 +293,8 @@ void main() {
       }
       text.write(' fragment F40 on Node { id }');
       var watch = Stopwatch()..start();
-      expect(await graphQL.parseAndExecute('$text'), {'node': null});
+      var deep = await failure('$text');
+      expect(deep.errors.single.message, contains('more than 50000 fields'));
       expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
 
       watch.reset();

@@ -13,18 +13,21 @@ class _Server extends Server {
 
   /// Completes when connections may be accepted, if given.
   final Future<void>? accepting;
+  final bool accept;
 
   _Server(
     super.client,
     this.graphQL, {
     this.accepting,
+    this.accept = true,
     super.keepAliveInterval,
+    super.connectionInitWaitTimeout,
   });
 
   @override
   Future<bool> onConnect(RemoteClient client, [Map? connectionParams]) async {
     await accepting;
-    return true;
+    return accept;
   }
 
   @override
@@ -394,5 +397,38 @@ void main() {
       message['payload']['errors'][0]['message'],
       contains('cannot be written as JSON'),
     );
+  });
+
+  group('closes the connection, after telling why,', () {
+    Future<List<Object?>> all(StreamChannelController<String> channel) =>
+        channel.foreign.stream
+            .map((text) => (json.decode(text) as Map)['type'])
+            .toList()
+            .timeout(const Duration(seconds: 3));
+
+    test('when onConnect rejects it', () async {
+      var channel = StreamChannelController<String>();
+      var server = _Server(
+        RemoteClient(textChannel(channel.local)),
+        graphQL,
+        accept: false,
+      );
+      channel.foreign.sink
+        ..add('{"type":"connection_init"}')
+        ..add('{"type":"start","id":"1","payload":{"query":"{ a }"}}');
+      expect(await all(channel), ['connection_error']);
+      await server.done.timeout(const Duration(seconds: 3));
+    });
+
+    test('when no connection_init comes in time', () async {
+      var channel = StreamChannelController<String>();
+      var server = _Server(
+        RemoteClient(textChannel(channel.local)),
+        graphQL,
+        connectionInitWaitTimeout: const Duration(milliseconds: 20),
+      );
+      expect(await all(channel), ['connection_error']);
+      await server.done.timeout(const Duration(seconds: 3));
+    });
   });
 }

@@ -14,6 +14,7 @@
 ### Fixes in 9.0.0
 
 * **Types:** `@GraphQLDocumentation(type: ...)` sets the type of a field, where it was ignored.
+* **Interfaces:** A type implements the interfaces of its superclasses, as in `class Dog extends Animal`, where it only had those after `implements`.
 * **Descriptions:** Backslashes in a doc comment or deprecation message are kept, where they were lost or did not compile, and blank lines no longer show as `///`.
 
 ## 8.0.0

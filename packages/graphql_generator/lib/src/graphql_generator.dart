@@ -99,6 +99,24 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
     return false;
   }
 
+  /// The classes whose GraphQL types that of [clazz] implements: those it
+  /// implements itself, or through its superclasses, and the nearest superclass
+  /// that is an interface in GraphQL, whose type has those above it.
+  Set<InterfaceType> _interfacesOf(ClassElement clazz) {
+    var out = {...clazz.interfaces.where(_isGraphQLClass)};
+    for (var type = clazz.supertype; type != null; type = type.superclass) {
+      var element = type.element;
+      if (element is ClassElement &&
+          isInterface(element) &&
+          _graphQLClassTypeChecker.hasAnnotationOf(element)) {
+        out.add(type);
+        break;
+      }
+      out.addAll(type.interfaces.where(_isGraphQLClass));
+    }
+    return out;
+  }
+
   /// A reference to the generated GraphQL type of [type]. A `@serializable`
   /// model's type is named after its generated class, as `todoGraphQLType` of
   /// `TodoEntity` or `_Todo`. The element's name is used, as the type's display
@@ -227,9 +245,7 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
           }
 
           // Add interfaces
-          var interfaces = clazz.interfaces
-              .where(_isGraphQLClass)
-              .map(_graphQLTypeOf);
+          var interfaces = _interfacesOf(clazz).map(_graphQLTypeOf);
 
           named['interfaces'] = literalList(interfaces);
 

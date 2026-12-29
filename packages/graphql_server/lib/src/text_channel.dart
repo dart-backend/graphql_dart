@@ -10,7 +10,14 @@ import 'package:stream_channel/stream_channel.dart';
 /// Closing its sink closes that of [channel].
 StreamChannel<String> textChannel(StreamChannel<dynamic> channel) {
   var outgoing = StreamController<String>();
-  outgoing.stream.listen(channel.sink.add, onDone: channel.sink.close);
+  outgoing.stream.listen((message) {
+    try {
+      channel.sink.add(message);
+    } on StateError {
+      // Closed directly, as a server does with a close code, while the message
+      // was on its way: it is dropped.
+    }
+  }, onDone: channel.sink.close);
   channel.sink.done.whenComplete(outgoing.close).ignore();
   return StreamChannel(channel.stream.cast<String>(), outgoing.sink);
 }

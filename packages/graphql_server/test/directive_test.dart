@@ -159,4 +159,95 @@ void main() {
       );
     });
   });
+
+  group('a @jsonpath variable', () {
+    var item = objectType('Item', fields: [field('id', graphQLString)]);
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field('none', item, resolve: (_, _) => null),
+            field('id', graphQLString, resolve: (_, _) => 'root'),
+            field('flag', graphQLBoolean, resolve: (_, _) => true),
+            field('unknown', graphQLBoolean, resolve: (_, _) => null),
+            field('hello', graphQLString, resolve: (_, _) => 'hello'),
+            field(
+              'echo',
+              graphQLString,
+              inputs: [GraphQLFieldInput('s', graphQLString)],
+              resolve: (_, args) => '${args['s']}',
+            ),
+          ],
+        ),
+      ),
+    );
+
+    test('never takes the value of a field outside its path', () async {
+      expect(
+        await graphQL.parseAndExecute(
+          r'query($s: String @jsonpath(path: "$.none.id")) '
+          '{ none { id } id echo(s: \$s) }',
+        ),
+        {'none': null, 'id': 'root', 'echo': 'null'},
+      );
+    });
+
+    test('is an error of @skip and @include without a value', () async {
+      for (var (path, message) in [
+        ('flag', 'has no value yet'),
+        ('unknown', 'has no value yet'),
+      ]) {
+        await expectLater(
+          graphQL.parseAndExecute(
+            'query(\$f: Boolean! @jsonpath(path: "\$.$path")) '
+            '{ $path hello @skip(if: \$f) }',
+          ),
+          throwsA(
+            isA<GraphQLException>().having(
+              (e) => e.errors.single.message,
+              'message',
+              contains(message),
+            ),
+          ),
+        );
+      }
+    });
+  });
+
+  test('@skip reads a @jsonpath variable within a later field', () async {
+    var item = objectType('Item', fields: [field('id', graphQLString)]);
+    GraphQL of(bool? flag) => GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field('flag', graphQLBoolean, resolve: (_, _) => flag),
+            field('item', item, resolve: (_, _) => {'id': 'a'}),
+          ],
+        ),
+      ),
+    );
+    const query =
+        r'query($f: Boolean! @jsonpath(path: "$.flag")) '
+        r'{ flag item { id @skip(if: $f) } }';
+    expect(await of(true).parseAndExecute(query), {
+      'flag': true,
+      'item': <String, dynamic>{},
+    });
+    expect(await of(false).parseAndExecute(query), {
+      'flag': false,
+      'item': {'id': 'a'},
+    });
+    await expectLater(
+      of(null).parseAndExecute(query),
+      throwsA(
+        isA<GraphQLException>().having(
+          (e) => e.errors.single.message,
+          'message',
+          r'Variable "$f" of directive "@skip" cannot be null.',
+        ),
+      ),
+    );
+  });
 }

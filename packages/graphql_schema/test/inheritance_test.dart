@@ -77,4 +77,14 @@ void main() {
     expect(dog.interfaces.map((t) => t.name), ['Animal', 'Node']);
     expect(animal.possibleTypes.map((t) => t.name), ['Dog']);
   });
+
+  test('types with different polymorphicNames are not equal', () {
+    GraphQLObjectType thing(String? name) =>
+        GraphQLObjectType('Thing', null, polymorphicName: name)
+          ..fields.add(field('id', graphQLId));
+    expect(thing('A'), isNot(thing('B')));
+    expect(thing('A'), isNot(thing(null)));
+    expect(thing('A'), thing('A'));
+    expect({thing('A'), thing('B'), thing('A')}, hasLength(2));
+  });
 }

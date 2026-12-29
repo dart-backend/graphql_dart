@@ -19,6 +19,8 @@
 * **Security:** A `multipart/form-data` request, such as a file upload, must have a `GraphQL-Require-Preflight` or `Apollo-Require-Preflight` header, as other sites can make a browser send one without. **Upload clients must add it**; see the README.
 * **Security:** `graphQLHttp` no longer runs mutations of GET requests, which other sites can make a browser send. It answers with status 405; send mutations by POST.
 * **Security:** Requires `graphql_server2` 9.1.0, where a request can no longer read the server's `$__requestctx` and `$__responsectx` as variables.
+* **Security:** `graphQLHttp` answers a subscription with status 400 if it has no `onSubscription`. It ran the resolver before, and never cancelled its stream.
+* **Security:** With the older WebSocket protocol, `graphQLWS` closes a connection that `onConnect` rejects, or that sends no `connection_init` within `connectionInitWaitTimeout`.
 * **Services:** With a custom `idField`, the id is no longer also part of the service's query.
 * **Services:** `resolveViaServiceIndex` and `resolveViaServiceFindOne` pass on the arguments `id` and `data` in the query, where they were ignored.
 * **Requests:** An `operationName` that is `null` or empty, as some clients send, is accepted.

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:graphql_parser2/graphql_parser2.dart';
@@ -105,6 +106,14 @@ class GraphQL {
   /// the [GraphQLExceptionError.originalError], for your logs.
   final bool showInternalErrors;
 
+  /// How many fields a request can select, or `null` for no limit; one that
+  /// selects more is rejected before it runs.
+  ///
+  /// The fields of a fragment count each time it is spread, as a short request
+  /// whose fragments spread each other can select millions. A field of a list
+  /// counts once, whatever the length of the list: limit that in resolvers.
+  final int? maxFields;
+
   GraphQLSchema _schema;
 
   /// The query type as it was given: [_schema]'s may be a copy with the fields
@@ -146,11 +155,13 @@ class GraphQL {
   /// It answers introspection queries unless [introspect] is `false`. Give
   /// [customTypes] for types the schema does not refer to, and
   /// [showInternalErrors] during development, to see what resolvers throw.
+  /// Requests can select up to [maxFields] fields.
   GraphQL(
     GraphQLSchema schema, {
     bool introspect = true,
     this.defaultFieldResolver,
     this.showInternalErrors = false,
+    this.maxFields = 50000,
     List<GraphQLType> customTypes = const <GraphQLType>[],
   }) : _schema = schema,
        _queryType = schema.queryType {
@@ -648,6 +659,7 @@ class GraphQL {
       _fragmentsOf(document),
       typeOf,
       _innermost,
+      maxFields,
     ).check(operation.selectionSet, root);
   }
 
@@ -747,15 +759,21 @@ class GraphQL {
       };
 
   /// Throws the error of a variable in [value] whose `@jsonpath` led to a value
-  /// that does not fit it.
+  /// that does not fit it, or was not read yet.
   void _checkRead(
     InputValueContext value,
     Map<String?, dynamic> variableValues,
   ) {
     var failures = _variables[variableValues]?.failures;
-    if (failures == null || failures.isEmpty) return;
     for (var variable in _variablesIn(value)) {
-      if (failures[variable.name] case var failure?) throw failure;
+      if (failures?[variable.name] case var failure?) throw failure;
+      if (variableValues[variable.name] case JsonPathArgument(:var path)) {
+        throw GraphQLException.fromSourceSpan(
+          'Variable "\$${variable.name}" has no value yet: select "$path" '
+          'before the fields that use it.',
+          variable.span,
+        );
+      }
     }
   }
 
@@ -1366,14 +1384,10 @@ class GraphQL {
 
       for (final l in lazy) {
         if (l.first == responseKey) {
-          final key = l.elementAt(0);
-          final arr = l..removeAt(0);
-
-          if (l.length > 1) {
-            nextLazy.add(arr);
-          } else {
-            doneLazy.add([key, ...arr]);
-          }
+          // A copy, as what is left of the path is only for this field, not
+          // for the ones after it.
+          final rest = l.sublist(1);
+          (rest.length > 1 ? nextLazy : doneLazy).add(rest);
         }
       }
 
@@ -1505,15 +1519,6 @@ class GraphQL {
       final value = argumentValue?.value;
       if (value != null) {
         _checkRead(value, variableValues);
-        for (final variable in _variablesIn(value)) {
-          if (variableValues[variable.name] case JsonPathArgument(:var path)) {
-            throw GraphQLException.fromSourceSpan(
-              'Variable "\$${variable.name}" has no value yet: select "$path" '
-              'before the fields that use it.',
-              variable.span,
-            );
-          }
-        }
       }
       if (value is VariableContext) {
         final declared = _variables[variableValues]?.types[value.name];
@@ -1551,7 +1556,12 @@ class GraphQL {
               );
             }
           }
-          coercedValues[argumentName] = variableValue;
+          coercedValues[argumentName] = _listOf(
+            argumentType,
+            argumentName,
+            _variables[variableValues]?.inputs[value.name],
+            variableValue,
+          );
           continue;
         }
 
@@ -1601,6 +1611,19 @@ class GraphQL {
     }
 
     return coercedValues;
+  }
+
+  /// The [value] of a variable for the argument [name] of [type].
+  ///
+  /// A list is converted from the variable's [input] by [type], so that it has
+  /// its Dart type, such as `List<String>`, as a literal does.
+  Object? _listOf(GraphQLType type, String name, Object? input, Object? value) {
+    if (type is GraphQLNonNullableType) type = type.ofType;
+    if (type is! GraphQLListType || input == null) return value;
+    var validation = type.validate(name, input);
+    // The variable is valid, but may have a null item that a list of this Dart
+    // type cannot hold: resolvers get the list as it is.
+    return validation.successful ? type.deserialize(validation.value!) : value;
   }
 
   /// The value of a field of [objectValue].
@@ -1774,7 +1797,7 @@ class GraphQL {
   /// The object type of [result], among those of the interface or union [type].
   ///
   /// It is the one [GraphQLObjectType.typeOf] finds; failing that, the one that
-  /// a [Map] is valid against.
+  /// the `__typename` of a [Map] names, or that the [Map] is valid against.
   GraphQLObjectType resolveAbstractType(
     String? fieldName,
     GraphQLType type,
@@ -1811,12 +1834,23 @@ class GraphQL {
       );
     }
 
+    final fields = foldToStringDynamic(result);
+    final typename = fields.remove('__typename');
+    if (typename != null) {
+      final named =
+          possibleTypes.firstWhereOrNull(
+            (t) => t.polymorphicName == typename,
+          ) ??
+          possibleTypes.firstWhereOrNull((t) => t.name == typename);
+      if (named != null) return named;
+    }
+
     final errors = <String>[];
-    final types = [];
+    final types = <GraphQLObjectType>[];
 
     for (var t in possibleTypes) {
       try {
-        var validation = t.validate(fieldName!, foldToStringDynamic(result));
+        var validation = t.validate(fieldName!, fields);
 
         if (validation.successful) {
           types.add(t);
@@ -1834,6 +1868,11 @@ class GraphQL {
       } else if (type is GraphQLObjectType) {
         return type;
       }
+      throw GraphQLException.fromMessage(
+        'Cannot tell which type of "${type.name}" the value of field '
+        '"$fieldName" is, as it fits ${types.map((t) => '"${t.name}"').join(' and ')}. '
+        'Give the Map a "__typename", or the types an isTypeOf callback.',
+      );
     }
 
     throw _invalidValue(
@@ -2000,6 +2039,14 @@ class GraphQL {
           vv.span,
         );
       }
+      // Only a `@jsonpath` can leave such a variable without a value.
+      var declared = _variables[variableValues]?.types[vname];
+      if (variableValues[vname] == null && !(declared?.isNullable ?? true)) {
+        throw GraphQLException.fromSourceSpan(
+          'Variable "\$$vname" of directive "@$name" cannot be null.',
+          vv.span,
+        );
+      }
       return variableValues[vname];
     }
     return vv.computeValue(variableValues as Map<String, dynamic>);
@@ -2058,36 +2105,68 @@ class GraphQL {
 ///
 /// Selections on different object types can differ, as only those of the type an
 /// object has are resolved.
+///
+/// It also rejects a request that selects more fields than allowed, or nests
+/// the lists of introspection.
 class _MergeCheck {
-  _MergeCheck(this._fragments, this._typeOf, this._innermost);
+  _MergeCheck(this._fragments, this._typeOf, this._innermost, this._maxFields);
 
   /// How many selections to look at before a request is rejected, so that one
   /// made to be slow to check is not. Far more than any real one has.
   static const _limit = 200000;
 
+  /// The fields of `__Type` that are lists of what leads to other types. Each
+  /// one within another multiplies the result by the size of the schema, so
+  /// they can only be nested once: more than tools need, and what graphql-js
+  /// allows too.
+  static const _typeLists = {
+    'fields',
+    'interfaces',
+    'possibleTypes',
+    'inputFields',
+  };
+  static const _maxTypeLists = 2;
+
+  /// Where counts of fields stop, so that they do not overflow.
+  static const _countless = 1 << 40;
+
   final Map<String?, FragmentDefinitionContext> _fragments;
   final GraphQLType? Function(TypeConditionContext, GraphQLType) _typeOf;
   final GraphQLType Function(GraphQLType) _innermost;
+  final int? _maxFields;
 
   final _ids = Map<SelectionSetContext, int>.identity();
   final _signatures = Map<FieldContext, String>.identity();
-  final _checked = <String>{};
+  final _checked = <String, ({int fields, int typeLists})>{};
   final _errors = <GraphQLExceptionError>[];
   var _count = 0;
 
-  /// Throws if selections within [selectionSet], on [type], conflict.
+  /// Throws if selections within [selectionSet], on [type], conflict, or are
+  /// too many.
   void check(SelectionSetContext selectionSet, GraphQLType type) {
-    _check([(selectionSet, type)]);
+    var (:fields, typeLists: _) = _check([(selectionSet, type)]);
     if (_errors.isNotEmpty) throw GraphQLException(_errors);
+    if (_maxFields case var most? when fields > most) {
+      throw GraphQLException.fromMessage(
+        'The request is too complex: it selects more than $most fields, '
+        'counting those of a fragment each time it is used.',
+      );
+    }
   }
 
   /// Checks [sets], which are merged, each on its type.
-  void _check(List<(SelectionSetContext, GraphQLType)> sets) {
+  ///
+  /// Returns how many fields they select, at most, for one object, with those
+  /// within them, and how deep they nest [_typeLists].
+  ({int fields, int typeLists}) _check(
+    List<(SelectionSetContext, GraphQLType)> sets,
+  ) {
     var ids = {
       for (var (set, type) in sets)
-        '${_ids.putIfAbsent(set, () => _ids.length)} ${type.name}',
+        '${_ids.putIfAbsent(set, () => _ids.length)} ${_nameOf(type)}',
     }.toList()..sort();
-    if (!_checked.add(ids.join(','))) return;
+    var id = ids.join(',');
+    if (_checked[id] case var checked?) return checked;
 
     var fields = <String, List<(FieldContext, GraphQLType)>>{};
     var spread = <String?>{};
@@ -2095,32 +2174,51 @@ class _MergeCheck {
       _collect(set, type, fields, spread);
     }
 
+    var count = 0, typeLists = 0;
     for (var MapEntry(:key, value: selections) in fields.entries) {
+      count++;
       if (selections.length == 1 && selections.single.$1.selectionSet == null) {
         continue;
       }
       // Those on an interface or union can be merged with any of the others.
       var shared = <(FieldContext, GraphQLType)>[];
-      var byType = <String?, List<(FieldContext, GraphQLType)>>{};
+      var byType = <String, List<(FieldContext, GraphQLType)>>{};
       for (var selection in selections) {
         var (_, type) = selection;
         var isShared =
             type is! GraphQLObjectType ||
             type.isInterface ||
             type.possibleTypes.isNotEmpty;
-        (isShared ? shared : byType[type.name] ??= []).add(selection);
+        (isShared ? shared : byType[_nameOf(type)] ??= []).add(selection);
       }
+      var most = 0;
       for (var ofType in byType.isEmpty ? [shared] : byType.values) {
-        _checkMerged(key, byType.isEmpty ? shared : [...shared, ...ofType]);
+        var within = _checkMerged(
+          key,
+          byType.isEmpty ? shared : [...shared, ...ofType],
+        );
+        most = max(most, within.fields);
+        typeLists = max(typeLists, within.typeLists);
       }
+      count = min(count + most, _countless);
     }
+    return _checked[id] = (fields: count, typeLists: typeLists);
   }
 
+  /// A name of [type] that differs from those of types that share its `name`.
+  static String _nameOf(GraphQLType type) =>
+      type is GraphQLObjectType && type.polymorphicName != null
+      ? '${type.name}/${type.polymorphicName}'
+      : '${type.name}';
+
   /// Checks [selections], which are resolved as one field for the response key
-  /// [key], and then their own selections.
-  void _checkMerged(String key, List<(FieldContext, GraphQLType)> selections) {
+  /// [key], and then their own selections; returns the counts of [_check].
+  ({int fields, int typeLists}) _checkMerged(
+    String key,
+    List<(FieldContext, GraphQLType)> selections,
+  ) {
     _add(selections.length);
-    var (first, _) = selections.first;
+    var (first, firstType) = selections.first;
     for (var (field, _) in selections.skip(1)) {
       if (_signature(field) == _signature(first)) continue;
       var name = _name(first), other = _name(field);
@@ -2137,7 +2235,7 @@ class _MergeCheck {
           ],
         ),
       );
-      return;
+      return (fields: 0, typeLists: 0);
     }
 
     var sets = [
@@ -2152,7 +2250,19 @@ class _MergeCheck {
             ),
           ),
     ];
-    if (sets.isNotEmpty) _check(sets);
+    if (sets.isEmpty) return (fields: 0, typeLists: 0);
+    var (:fields, :typeLists) = _check(sets);
+    if (firstType.name == '__Type' && _typeLists.contains(_name(first))) {
+      typeLists++;
+      if (typeLists > _maxTypeLists) {
+        throw GraphQLException.fromSourceSpan(
+          'The request nests the lists of introspection, such as "fields", too '
+          'deep.',
+          first.fieldName.span!,
+        );
+      }
+    }
+    return (fields: fields, typeLists: typeLists);
   }
 
   /// Adds the fields of [set], on [type], to [fields] by response key, with

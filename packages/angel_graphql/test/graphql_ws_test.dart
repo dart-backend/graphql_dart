@@ -301,7 +301,7 @@ void main() {
         'payload': {'token': 'bad'},
       });
       expect((await client.next())['type'], 'connection_error');
-      await client.close();
+      expect(await client.closed(), isNotNull);
     });
   });
 

@@ -15,11 +15,13 @@ void main() {
   late Uri uri;
   late HttpClient client;
   late int added;
+  late int started;
   late Logger logger;
   late int status;
 
   setUp(() async {
     added = 0;
+    started = 0;
     var schema = graphQLSchema(
       queryType: objectType(
         'Query',
@@ -67,10 +69,33 @@ void main() {
       ),
     );
     var graphQL = GraphQL(schema);
+    var ticks = GraphQL(
+      graphQLSchema(
+        queryType: schema.queryType!,
+        subscriptionType: objectType(
+          'Subscription',
+          fields: [
+            field(
+              'tick',
+              graphQLInt,
+              resolve: (_, _) {
+                started++;
+                return Stream.value({'tick': 1});
+              },
+            ),
+          ],
+        ),
+      ),
+    );
     logger = Logger.detached('test');
     var app = Angel(logger: logger);
     app.all('/graphql', graphQLHttp(graphQL));
     app.all('/debug', graphQLHttp(GraphQL(schema, showInternalErrors: true)));
+    app.all('/ticks', graphQLHttp(ticks));
+    app.all(
+      '/served',
+      graphQLHttp(ticks, onSubscription: (_, _, stream) => stream.first),
+    );
     app.all('/open', graphQLHttp(graphQL, requirePreflight: false));
     http = AngelHttp(app);
     var server = await http.startServer('127.0.0.1', 0);
@@ -375,5 +400,41 @@ void main() {
       );
       expect((result as Map)['errors'], isNotEmpty);
     });
+  });
+
+  test('a subscription does not run without onSubscription', () async {
+    const query = 'subscription { tick }';
+    var requests = [
+      () async => send(
+        await client.getUrl(
+          uri.replace(path: '/ticks', queryParameters: {'query': query}),
+        ),
+      ),
+      for (var (type, body) in [
+        (ContentType.json, json.encode({'query': query})),
+        (ContentType('application', 'graphql'), query),
+      ])
+        () async {
+          var request = await client.postUrl(uri.replace(path: '/ticks'));
+          request.headers.contentType = type;
+          return send(request, body);
+        },
+    ];
+    for (var request in requests) {
+      expect(await request(), {
+        'errors': [
+          {'message': 'This endpoint does not serve subscriptions.'},
+        ],
+      });
+      expect(status, 400);
+    }
+    expect(started, 0);
+
+    var request = await client.postUrl(uri.replace(path: '/served'));
+    request.headers.contentType = ContentType.json;
+    expect(await send(request, json.encode({'query': query})), {
+      'data': {'tick': 1},
+    });
+    expect(started, 1);
   });
 }

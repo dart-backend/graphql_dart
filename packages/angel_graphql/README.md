@@ -144,7 +144,7 @@ var schema = graphQLSchema(
 );
 ```
 
-HTTP requests are not suited to pushing data continuously, so `graphQLHttp` does not serve subscriptions unless you handle their streams yourself:
+HTTP requests are not suited to pushing data continuously, so `graphQLHttp` answers subscriptions with status 400 unless you handle their streams yourself:
 
 ```dart
 graphQLHttp(graphQL, onSubscription: (req, res, stream) {

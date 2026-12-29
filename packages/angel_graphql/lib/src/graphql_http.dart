@@ -99,10 +99,13 @@ Object? _decode(String text, String name) {
 /// A GET request cannot run a mutation, and is answered with status 405:
 /// other sites can make a browser send one.
 ///
-/// So can they a `multipart/form-data` request, by a form, so one must have a
-/// `GraphQL-Require-Preflight` or `Apollo-Require-Preflight` header, of any
-/// value but an empty one, which a form cannot send; otherwise it is answered
-/// with status 400. Set [requirePreflight] to `false` to accept requests
+/// Without [onSubscription], a subscription is answered with status 400, and
+/// does not run.
+///
+/// Other sites can also make a browser send a `multipart/form-data` request, by
+/// a form, so one must have a `GraphQL-Require-Preflight` or
+/// `Apollo-Require-Preflight` header, of any value but an empty one, which a
+/// form cannot send; otherwise it is answered with status 400. Set [requirePreflight] to `false` to accept requests
 /// without it, if clients are not authenticated by cookies or anything else
 /// that browsers send by themselves.
 ///
@@ -133,6 +136,22 @@ RequestHandler graphQLHttp(
       }
 
       return {'data': result};
+    }
+
+    /// Rejects the request [text] if it is a subscription that nobody would
+    /// listen to, before its resolver starts anything.
+    void checkSubscription(String text, String? operationName) {
+      if (onSubscription != null || !text.contains('subscription')) return;
+      var parser = Parser(scan(text, sourceUrl: 'input'));
+      var document = parser.parseDocument();
+      // Syntax errors are reported by parseAndExecute.
+      if (parser.errors.isEmpty &&
+          graphQL.getOperation(document, operationName).isSubscription) {
+        res.statusCode = HttpStatus.badRequest;
+        throw AngelHttpException.badRequest(
+          message: 'This endpoint does not serve subscriptions.',
+        );
+      }
     }
 
     /// Runs the request of [map], a request body or the query parameters of
@@ -182,11 +201,12 @@ RequestHandler graphQLHttp(
         }
       }
 
+      checkSubscription(text, operationName as String?);
       return await sendGraphQLResponse(
         await graphQL.parseAndExecute(
           text,
           sourceUrl: 'input',
-          operationName: operationName as String?,
+          operationName: operationName,
           variableValues: variables,
           globalVariables: globalVariables,
         ),
@@ -267,6 +287,7 @@ RequestHandler graphQLHttp(
       } else if (req.method == 'POST') {
         if (req.headers!.contentType?.mimeType == graphQlContentType.mimeType) {
           var text = await utf8.decoder.bind(req.body!).join();
+          checkSubscription(text, null);
           return await sendGraphQLResponse(
             await graphQL.parseAndExecute(
               text,

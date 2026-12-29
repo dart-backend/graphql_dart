@@ -464,4 +464,27 @@ void main() {
     }
     client.disconnect();
   });
+
+  test('textChannel drops messages after a close with a close code', () async {
+    var channel = StreamChannelController<String>();
+    int? closeCode;
+    var server = _Server(
+      textChannel(channel.local),
+      graphQL,
+      // Closes the channel itself, as that of a WebSocket.
+      close: (code, reason) {
+        closeCode = code;
+        channel.local.sink.close();
+      },
+    );
+    channel.foreign.stream.listen(null);
+    // The acknowledgement is on its way when the invalid message closes it: an
+    // uncaught error would fail this test.
+    channel.foreign.sink
+      ..add('{"type":"connection_init"}')
+      ..add('xx');
+    await server.done.timeout(const Duration(seconds: 3));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(closeCode, 4400);
+  });
 }
