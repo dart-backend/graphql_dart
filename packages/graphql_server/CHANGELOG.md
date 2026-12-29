@@ -4,77 +4,58 @@
 
 ### Breaking changes in 9.1.0
 
-* **Breaking:** A request that selects an unknown field, or uses an unknown fragment, type or variable, is rejected before it runs, where the field was left out.
-* **Breaking:** So is one with an unknown or misplaced directive, an unknown, repeated, missing or invalid argument, or an object field without a selection, as in `{ user }`.
-* **Breaking:** A variable given as `null` is `null`, where it took the default of the variable or argument. Omit it to get the default.
-* **Breaking:** Different fields, or one field with different arguments, cannot share a response key, as in `{ create(n: 1) create(n: 2) }`. Give them aliases.
-* **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved, also the later ones of a mutation. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
-* **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
-* **Breaking:** Its message is "Internal server error", as the original may hold secrets such as SQL or file paths. Throw a `GraphQLException` for messages to clients, or set the new `showInternalErrors` of `GraphQL` during development.
-* **Breaking:** An `Int` of more than 32 bits is an error, with `graphql_schema2` 9.0.0.
-* **Breaking:** A request that selects more than 50,000 fields, counting those of a fragment each time it is used, is rejected. Set the new `maxFields` of `GraphQL` for another limit.
-* **Breaking:** So is an introspection request that nests a list such as `fields` or `interfaces` within another, or selects more than 500 fields. Those of tools such as GraphiQL do not.
-* **Breaking:** So is one nested more than 500 levels deep, with its fragments, and a variable whose value is.
-* **Breaking:** A list argument can have `null` items unless their type is non-null, where only variables could have them. Its resolver then gets a `List<int?>` for `listOf(graphQLInt)`.
-* **Breaking:** The resolver of a field is called if its parent is a `Map` without that key, where the field was `null`. **Run `graphql_generator2` 9.0.0 again**, as resolvers it generated before fail for a `Map`.
-* **Breaking:** `__typename` is an error for a `Map` that fits several types of an interface, where it was the name of the interface. Give the `Map` a `__typename`.
+Requests are validated before they run:
+
+* **Breaking:** Unknown fields, fragments, types, variables, directives and arguments are errors. So are missing, repeated or invalid arguments, and object fields without a selection.
+* **Breaking:** Different fields, or one field with different arguments, cannot share a response key. Give them aliases.
+* **Breaking:** Requests are limited to 50,000 fields and 500 levels of nesting, and introspection requests further. Set the new `maxFields` of `GraphQL` for another number of fields.
+
+Errors and results:
+
+* **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
+* **Breaking:** What a resolver throws is reported as "Internal server error", and kept as the `originalError`. Throw a `GraphQLException` for messages to clients, or set the new `showInternalErrors` of `GraphQL` during development.
+* **Breaking:** The locations of errors count from 1 instead of 0.
+
+Values and resolvers:
+
+* **Breaking:** A variable given as `null` is `null`. Omit it to get the default.
+* **Breaking:** With `graphql_schema2` 9.0.0, an `Int` has 32 bits, and a list argument can have `null` items unless their type is non-null.
+* **Breaking:** The resolver of a field is called if its parent is a `Map` without that key. **Run `graphql_generator2` 9.0.0 again**, as resolvers it generated before fail for a `Map`.
+* **Breaking:** `__typename` is an error for a `Map` that fits several types of an interface. Give the `Map` a `__typename`.
 * **Breaking:** `visitedFragments` of `GraphQL.collectFields` is a `Set`, for subclasses that override it.
-* **Breaking:** The locations of errors count from 1, instead of 0.
 
 ### New in 9.1.0
 
 * Requires Dart 3.14 or later, and `graphql_parser2` and `graphql_schema2` 9.0.0.
 * The whole public API is documented.
 * Errors have the `path` of the field that failed.
-* Introspection has the newer fields that tools ask for, such as `specifiedByURL` and `isRepeatable`, and lists `@skip`, `@include` and `@jsonpath`.
+* Introspection has the newer fields that tools ask for, such as `specifiedByURL` and `isRepeatable`, and lists the directives.
 * `GraphQL.errorsOf` gives the errors of a subscription's event with their `originalError`, for logging.
-* `textChannel` gives the text messages of a WebSocket to a `TransportWSServer` or `RemoteClient`. Use it instead of `webSocket.cast<String>()`, which kept the server from closing the connection.
+* `textChannel` gives the text messages of a WebSocket to a `TransportWSServer` or `RemoteClient`. Use it instead of `webSocket.cast<String>()`.
 
 ### Fixes in 9.1.0
 
-* **Security:** A variable of an object type, as in `query ($m: Mutation = {wipe: true})`, is rejected, where it ran the resolvers of that type, even of mutations in a query.
-* **Security:** A request of 1 KB, whose fragments or introspection fields multiply, can no longer block the server for minutes, with the limits above.
-* **Security:** `textChannel` drops a message sent as the server closes the WebSocket, where it threw an uncaught error, which a client could use to end the server.
-* **Security:** With the older WebSocket protocol, a connection that `onConnect` rejects is closed. The new `connectionInitWaitTimeout` of its `Server` closes one that sends no `connection_init`.
-* **Security:** A request with thousands of fragments no longer blocks the server for seconds.
-* **Security:** Errors no longer quote a value that a resolver returned and does not fit its type.
-* **Security:** A request can no longer read `globalVariables` as variables, such as `$__requestctx`. Resolvers still find them among their arguments.
-* **Subscriptions:** Cancelling a subscription's stream completes once the resolvers of its current event have finished.
-* **Subscriptions:** The resolver of a subscription finds `globalVariables`, such as `__requestctx`, among its arguments, as other resolvers do.
-* **Variables:** A variable of another type than its argument is rejected, such as an `Int` for a `String`, or an `Int` for a `Float`. `ID` and `String` stay interchangeable.
-* **Variables:** Limits such as those of `graphQLPositiveInt` also apply to variables.
-* **Variables:** Default values and values read by `@jsonpath` are validated and converted, as given ones are.
-* **Execution:** A field selected more than once, as in `{ me { id } me { name } }`, is resolved once, where its resolver ran once per selection, repeating mutations.
-* **Lists:** Several invalid items in a list are one failed request, where the errors after the first were uncaught, and could end the server.
-* **Security:** An invalid `graphql-transport-ws` message with a long type or id closes its connection, where it threw an uncaught error and left it open.
-* **Security:** A fragment that spreads itself, directly or through others, is rejected, where it could overflow the stack or never end.
-* **WebSockets:** A result that cannot be written as JSON is an error of its operation, where it was uncaught and the client got no answer.
-* **WebSockets:** With the older protocol, a `start` sent while `onConnect` still runs is served after it, instead of dropped.
-* **WebSockets:** With the older protocol, messages after `connection_terminate` no longer throw, and a field named `data` keeps its name.
-* **Fragments:** A fragment can be on an interface of the query type, and on a `polymorphicName` wherever its type is, also that of the query type.
-* **Fragments:** `... on Dog` no longer applies to another type that has all of Dog's fields.
-* **Unions and interfaces:** Resolvers can return model objects, told apart by the new `isTypeOf` of `graphql_schema2` 9.0.0.
-* **Variables:** Enum and `Date` variables work within an input object or list, as in `{color: $c}`.
-* **Input objects:** A field given as a variable that was omitted, as in `{n: $n}`, takes its default. Defaults that are input objects have the defaults of their own fields.
-* **Arguments:** An `ID` accepts an integer, and a list a single value, with `graphql_schema2` 9.0.0.
-* **Arguments:** A number too large for a `Float`, such as `1e999`, is an error of the request also in a repeated field, where it was an internal error.
-* **Arguments:** A literal `null` is accepted for a nullable argument.
-* **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.
-* **`@jsonpath`:** A variable is read anew for each event of a subscription, where it kept the value of the first.
-* **`@jsonpath`:** A variable takes its default if its path ends at a `null` or a list.
-* **`@jsonpath`:** A variable whose path ends at a `null` no longer takes the value of another field.
-* **`@jsonpath`:** `@skip` and `@include` are errors if their variable has no value, where they were ignored.
-* **`@jsonpath`:** A path can go through a non-null object field.
-* **Unions and interfaces:** A `Map` can lack a non-null field that has a resolver, and its lists can have `null` items, as for an object type.
-* **Unions and interfaces:** A `Map` can hold model objects, and other `Map`s with a `__typename`.
-* **Unions and interfaces:** A `Map` that fits several types of a union can name its type as `__typename`. Without it, the error says so.
-* **Variables:** A list given as a variable has the Dart type of its argument, such as `List<String>`, as a literal has.
-* **Unions and interfaces:** A `Map` returned for an interface is never taken for an interface that extends it.
-* **Variables:** A scalar of the schema named `DateTime` is used for variables too, instead of the built-in `Date`.
-* **Directives:** Types that only the arguments of directives use are known, as variables and in introspection.
-* **Introspection:** Each type is listed once, also with types such as `graphQLPositiveInt`, and the possible types of an interface are only object types.
-* **Introspection:** Default values are GraphQL literals, such as `"text"` with its quotes, which clients can parse.
-* **Introspection:** `__type` is `null` for an unknown name, instead of an error.
+* **Security:** A variable of an object type is rejected. It could run mutations from a query.
+* **Security:** Small requests can no longer block the server or overflow its stack, with fragments that multiply or spread themselves, or nested introspection.
+* **Security:** A request can no longer read `globalVariables`, such as `$__requestctx`, as variables.
+* **Security:** Errors no longer quote a resolver's value that does not fit its type.
+* **Security:** Invalid or late WebSocket messages, and lists with several invalid items, no longer cause uncaught errors, which could end the server.
+* **Security:** With the older WebSocket protocol, a connection is closed if `onConnect` rejects it, or if it sends no `connection_init` within the new `connectionInitWaitTimeout`.
+* **WebSockets:** A result that cannot be written as JSON is an error of its operation.
+* **WebSockets:** With the older protocol, a `start` sent while `onConnect` runs is no longer dropped, and a field can be named `data`.
+* **Subscriptions:** Resolvers of subscriptions get the `globalVariables`, and cancelling waits for the resolvers of the current event.
+* **Execution:** A field selected more than once is resolved once.
+* **Variables:** Variables must fit the type of their argument, including limits such as those of `graphQLPositiveInt`. Default values are checked too.
+* **Variables:** Enum, `Date` and custom `DateTime` variables work, also within input objects and lists, and lists have the Dart type of their argument.
+* **Arguments:** An `ID` accepts an integer, a list a single value, and a nullable argument a literal `null`. A number too large for a `Float` is an error.
+* **Input objects:** A field given as an omitted variable takes its default.
+* **Fragments:** A fragment applies only to its own type, and can be on a `polymorphicName` or an interface of the query type.
+* **Unions and interfaces:** Resolvers can return model objects, told apart by `isTypeOf`, or a `Map` that names its type as `__typename`.
+* **Unions and interfaces:** A `Map` can hold model objects, and lack a non-null field that has a resolver.
+* **`@jsonpath`:** Variables are read anew for each event, take their default if the path finds no value, and can go through non-null fields.
+* **`@jsonpath`:** `@skip` and `@include` are errors if their variable has no value.
+* **Introspection:** Each type is listed once, including those only directives use, and default values are GraphQL literals.
+* **Introspection:** `__type` is `null` for an unknown name.
 
 ## 9.0.0
 

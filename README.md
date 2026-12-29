@@ -66,11 +66,15 @@ Without Angel3, `graphql_server2`'s `GraphQL.parseAndExecute` runs a request in 
 
 ## Upgrading
 
-`graphql_server2` 9.0.0, `angel3_graphql` 10.0.0 and 8.0.0 of the other packages have breaking changes. The main changes:
+The latest versions, listed [above](#packages), have breaking changes. Upgrade the packages together, then:
 
-* `graphql_server2` no longer has `dart:mirrors` helpers such as `convertDartType`: generate types with `graphql_generator2`, whose fields now have resolvers, so resolvers can return model objects as well as maps.
-* `graphql_server2` and `angel3_graphql` serve subscriptions with the `graphql-transport-ws` protocol of current clients, such as Apollo Client 3, urql and GraphiQL 2, as well as the older protocol, and `angel3_graphql` serves GraphiQL 4.
-* Many fixes to the parser, the type system, execution and the HTTP handler, such as running the operation of `operationName`, GET requests and multipart file uploads.
+1. **Run `graphql_generator2` again.** Types it generated before fail for some `Map`s, and do not have the new `isTypeOf`.
+2. **Check your clients' requests.** They are validated before they run, so an unknown field or argument, for example, is an error, where it was ignored. Mutations cannot be sent by GET.
+3. **Check how clients read errors.** A field that fails leaves the `data` of the others, a malformed HTTP request has status 400, and clients get "Internal server error" for what a resolver throws, unless it is a `GraphQLException` or `AngelHttpException`.
+4. **Check large integers and lists.** An `Int` has 32 bits, and a list can have `null` items unless their type is non-null.
+5. **With `angel3_graphql`,** add a `GraphQL-Require-Preflight` header to file uploads, and list the origins of web clients on another host in the `allowedOrigins` of `graphQLWS`.
+
+If you upgrade from `graphql_server2` 8.x or `angel3_graphql` 9.x, also replace `convertDartType` and the other `dart:mirrors` helpers, which are removed, with `graphql_generator2`.
 
 Each package's change log lists its changes, the breaking ones first.
 

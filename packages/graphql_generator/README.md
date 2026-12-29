@@ -121,4 +121,6 @@ abstract class TodoEntity extends Model {
 
 Run the builder of `angel3_serialize_generator` too: it generates the `Todo` class, and this builder `todoGraphQLType`, with the fields `id`, `created_at`, `updated_at`, `text` and `is_complete`. Resolvers can return `Todo` models or the maps of `toJson()`.
 
-See the [change log](https://pub.dev/packages/graphql_generator2/changelog) for what changed in 8.0.0.
+## Upgrading
+
+Run `dart run build_runner build` again after upgrading to 9.0.0: `graphql_server2` 9.1.0 needs the new resolvers, and unions and interfaces the new `isTypeOf`. See the [change log](https://pub.dev/packages/graphql_generator2/changelog) for the other changes.

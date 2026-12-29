@@ -12,7 +12,7 @@ Executes GraphQL queries, mutations and subscriptions against a schema of [`pack
 ```yaml
 dependencies:
   graphql_schema2: ^9.0.0
-  graphql_server2: ^9.0.0
+  graphql_server2: ^9.1.0
 ```
 
 ## Usage
@@ -68,11 +68,19 @@ Clients get the message of a `GraphQLException` that a resolver throws. Anything
 
 For the events of a subscription, which are JSON, `GraphQL.errorsOf(event)` gives these errors. During development, `GraphQL(schema, showInternalErrors: true)` gives clients the original messages.
 
-A request that selects more than 50,000 fields is rejected before it runs, as a short one can select millions through fragments that use each other. Set `maxFields` of `GraphQL` for another limit. The fields of a list count once, however long the list is, so limit the length of lists in your resolvers. A request can also select up to 500 fields of introspection, and not nest its lists, such as `fields`. One nested more than 500 levels deep, with its fragments, is rejected too, as is a variable whose value is.
-
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 
 HTTP handling, like `graphQLHttp` in `graphql-js`, is not included, as it depends on the framework you use. The `graphQLHttp` of `package:angel3_graphql` is an example: [`graphql_http.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/angel_graphql/lib/src/graphql_http.dart)
+
+## Limits
+
+A short request can select millions of fields, through fragments that use each other. So these are rejected before they run:
+
+* a request that selects more than 50,000 fields; set `maxFields` of `GraphQL` for another limit;
+* a request nested more than 500 levels deep, with its fragments, or with a variable that is;
+* an introspection request that selects more than 500 fields, or nests a list, such as `fields`, within another.
+
+The fields of a list count once, however long the list is, so limit the length of lists in your resolvers.
 
 ## Resolving fields
 
@@ -165,6 +173,10 @@ See its source: [`graphql_ws.dart`](https://github.com/dart-backend/graphql_dart
 
 Clients can query the schema itself through introspection, which the `GraphQL` class handles; pass `introspect: false` to turn it off. To reflect a schema yourself, call `reflectSchema` of `package:graphql_server2/introspection.dart`: [API reference](https://pub.dev/documentation/graphql_server2/latest/introspection/reflectSchema.html)
 
-## Migrating from 8.x
+## Upgrading
 
-`package:graphql_server2/mirrors.dart`, with `convertDartType` and `mirrorsFieldResolver`, is removed. Generate types with `package:graphql_generator2`, or define them with the helpers of `package:graphql_schema2`. See the [change log](https://pub.dev/packages/graphql_server2/changelog) for the other changes in 9.0.0.
+**To 9.1.0:** requests are validated before they run, a field that fails leaves the `data` of the others, and clients no longer get the message of what a resolver throws, unless it is a `GraphQLException`. If you use `graphql_generator2`, run it again, as resolvers it generated before fail for some `Map`s.
+
+**From 8.x:** `package:graphql_server2/mirrors.dart`, with `convertDartType` and `mirrorsFieldResolver`, is removed. Generate types with `package:graphql_generator2`, or define them with the helpers of `package:graphql_schema2`.
+
+See the [change log](https://pub.dev/packages/graphql_server2/changelog) for all the changes.

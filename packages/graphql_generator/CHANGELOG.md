@@ -2,6 +2,8 @@
 
 ## 9.0.0
 
+**Run the generator again** after upgrading, to get the changes below.
+
 ### Breaking changes in 9.0.0
 
 * **Breaking:** Requires `build` 5.0.0 and `graphql_schema2` 9.0.0.
@@ -9,18 +11,17 @@
 ### New in 9.0.0
 
 * Requires Dart 3.14 or later.
-* Generated types have an `isTypeOf`, so model objects work in unions and interfaces. Run the generator again to get it.
+* Generated types have an `isTypeOf`, so model objects work in unions and interfaces.
 
 ### Fixes in 9.0.0
 
-* **Enums:** The doc comments, `@Deprecated` and `@GraphQLDocumentation` of enum values are generated, where they were ignored.
-* **Enums:** Resolvers can return the index of an enum value, as `toJson` of a model holds. Run the generator again to get this.
-* **Types:** Models can refer to themselves, or to each other, where using their types overflowed the stack. Run the generator again to get this.
-* **Types:** A field or interface whose class has no `@graphQLClass`, but a superclass that has, gets the type of that superclass, where the code did not compile.
-* **Types:** Types and `type` callbacks of an import with a prefix keep the prefix.
-* **Types:** `@GraphQLDocumentation(type: ...)` sets the type of a field, where it was ignored.
-* **Interfaces:** A type implements the interfaces of its superclasses, as in `class Dog extends Animal`, where it only had those after `implements`.
-* **Descriptions:** Backslashes in a doc comment or deprecation message are kept, where they were lost or did not compile, and blank lines no longer show as `///`.
+* **Enums:** The doc comments, `@Deprecated` and `@GraphQLDocumentation` of enum values are used.
+* **Enums:** Resolvers can return the index of an enum value, as `toJson` of a model holds.
+* **Types:** Models can refer to themselves or to each other.
+* **Types:** `@GraphQLDocumentation(type: ...)` sets the type of a field.
+* **Types:** Types from an import with a prefix, or whose superclass has the `@graphQLClass`, compile.
+* **Interfaces:** A type implements the interfaces of its superclasses.
+* **Descriptions:** Backslashes and blank lines in doc comments are kept as written.
 
 ## 8.0.0
 

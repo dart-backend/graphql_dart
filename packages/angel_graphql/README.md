@@ -1,6 +1,6 @@
 # Angel3 Graphql
 
-![Logo](../img/angel3_logo.png)
+![Logo](https://raw.githubusercontent.com/dart-backend/graphql_dart/master/img/angel3_logo.png)
 
 ![Pub Version (including pre-releases)](https://img.shields.io/pub/v/angel3_graphql?include_prereleases)
 [![Null Safety](https://img.shields.io/badge/null-safety-brightgreen)](https://dart.dev/null-safety)
@@ -12,9 +12,11 @@
   - [Installation](#installation)
   - [Usage](#usage)
   - [Subscriptions](#subscriptions)
+  - [Errors](#errors)
   - [Using Services](#using-services)
   - [File Uploads](#file-uploads)
   - [Generating Types](#generating-types)
+  - [Upgrading](#upgrading)
 
 GraphQL for the [Angel3 framework](https://pub.dev/packages/angel3_framework): request handlers that serve a GraphQL API over HTTP and WebSockets, GraphiQL, and resolvers backed by Angel services. It builds on [`package:graphql_server2`](https://pub.dev/packages/graphql_server2), which implements the [GraphQL specification](https://spec.graphql.org/), so you can build a GraphQL backend with Dart and virtually any database.
 
@@ -25,10 +27,10 @@ Add the following to your `pubspec.yaml`:
 ```yaml
 dependencies:
   angel3_framework: ^10.0.0
-  angel3_graphql: ^10.0.0
+  angel3_graphql: ^10.1.0
   angel3_serialize: ^10.0.0
   graphql_schema2: ^9.0.0
-  graphql_server2: ^9.0.0
+  graphql_server2: ^9.1.0
 
 dev_dependencies:
   angel3_serialize_generator: ^10.0.0
@@ -119,7 +121,7 @@ void main() async {
 
 Visit `/graphiql`, and you'll see the GraphiQL UI, ready to go:
 
-![GraphiQL screenshot](../img/angel_graphql.png)
+![GraphiQL screenshot](https://raw.githubusercontent.com/dart-backend/graphql_dart/master/img/angel_graphql.png)
 
 Complete example: [`example/main.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/angel_graphql/example/main.dart)
 
@@ -143,8 +145,6 @@ var schema = graphQLSchema(
   ),
 );
 ```
-
-`graphQLHttp` answers a malformed request, such as one without a `query`, with status 400. The errors of a query itself come with status 200, as GraphQL clients expect.
 
 HTTP requests are not suited to pushing data continuously, so `graphQLHttp` answers subscriptions with status 400 unless you handle their streams yourself:
 
@@ -200,6 +200,8 @@ The page loads GraphiQL 4 and React 18 from unpkg, pinned to exact versions and 
 WebSockets are served over HTTP/1.1.
 
 ## Errors
+
+`graphQLHttp` answers a malformed request, such as one without a `query`, with status 400. The errors of a query itself come with status 200, as GraphQL clients expect.
 
 Clients get the message of a `GraphQLException` or `AngelHttpException` that a resolver throws:
 
@@ -281,6 +283,16 @@ Fields the serializer excludes, such as `@SerializableField(exclude: true)`, are
 
 See [`package:graphql_generator2`](https://pub.dev/packages/graphql_generator2) and [`package:graphql_schema2`](https://pub.dev/packages/graphql_schema2) for more.
 
-## Migrating from 9.x
+## Upgrading
 
-`convertDartType` and the other mirrors helpers are removed from `package:graphql_server2`: generate types with `package:graphql_generator2` instead, as above. See the [change log](https://pub.dev/packages/angel3_graphql/changelog) for what changed in 10.0.0.
+**To 10.1.0:**
+
+* Run `graphql_generator2` again, if you use it.
+* Add a `GraphQL-Require-Preflight` header to clients that upload files (see [File Uploads](#file-uploads)).
+* List the origins of web clients on another host in `allowedOrigins` (see [Subscriptions](#subscriptions)).
+* Send mutations by POST, as GET requests cannot run them.
+* Check how your clients read errors (see [Errors](#errors)), and that their requests have no unknown fields or arguments, which are now errors.
+
+**From 9.x:** `convertDartType` and the other mirrors helpers are removed from `package:graphql_server2`. Generate types with `package:graphql_generator2` instead, as above.
+
+See the [change log](https://pub.dev/packages/angel3_graphql/changelog) for all the changes.

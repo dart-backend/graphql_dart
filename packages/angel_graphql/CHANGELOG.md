@@ -4,32 +4,29 @@
 
 ### Breaking changes in 10.1.0
 
-* **Breaking:** Responses follow `graphql_server2` 9.1.0: invalid requests, such as those with unknown fields or arguments, are errors, a field that fails leaves the `data` of the others, and locations count from 1. See its change log.
-* **Breaking:** Clients get "Internal server error" for what a resolver throws, unless it is a `GraphQLException` or `AngelHttpException`. The original is logged, now also by `graphQLWS`. Set `showInternalErrors` of `GraphQL` during development to give it to clients.
-* **Breaking:** `graphQLHttp` answers a malformed request, such as one without a `query` or of another content type, with status 400, where it was 200. A GraphQL error still has status 200.
+* **Breaking:** Responses follow `graphql_server2` 9.1.0: invalid requests are errors, a field that fails leaves the `data` of the others, and locations count from 1. See its change log.
+* **Breaking:** Clients get "Internal server error" for what a resolver throws, unless it is a `GraphQLException` or `AngelHttpException`. The original is logged. Set `showInternalErrors` of `GraphQL` during development to give it to clients.
+* **Breaking:** `graphQLHttp` answers a malformed request, such as one without a `query`, with status 400 instead of 200. A GraphQL error still has status 200.
+* **Breaking:** `graphQLHttp` answers a mutation sent by GET with status 405. Send mutations by POST.
+* **Breaking:** A `multipart/form-data` request, such as a file upload, must have a `GraphQL-Require-Preflight` or `Apollo-Require-Preflight` header, as other sites can forge one without. **Upload clients must add it**, or set `requirePreflight` to `false`; see the README.
+* **Breaking:** `graphQLWS` answers a browser's connection from another origin with status 403, as other sites could use its visitor's cookies. **List the origins of your web clients** in `allowedOrigins`, if they are not on the endpoint's host.
 
 ### New in 10.1.0
 
 * Requires Dart 3.14 or later, and `graphql_parser2` and `graphql_schema2` 9.0.0.
-* `graphQLHttp` has `requirePreflight`, to turn off the check of `multipart/form-data` requests below.
-* `graphQLWS` has `allowedOrigins`, for web clients on another origin.
+* `graphQLHttp` has `requirePreflight`, and `graphQLWS` has `allowedOrigins`, for the checks above.
 
 ### Fixes in 10.1.0
 
-* **Security:** `graphQLWS` answers a browser's connection from another origin with status 403, as any site could connect with its visitor's cookies. **List the origins of your web clients** in `allowedOrigins`, if they are not on the endpoint's host.
-* **Security:** A `multipart/form-data` request, such as a file upload, must have a `GraphQL-Require-Preflight` or `Apollo-Require-Preflight` header, as other sites can make a browser send one without. **Upload clients must add it**; see the README.
-* **Security:** `graphQLHttp` no longer runs mutations of GET requests, which other sites can make a browser send. It answers with status 405; send mutations by POST.
-* **Security:** Requires `graphql_server2` 9.1.0, where a request can no longer read the server's `$__requestctx` and `$__responsectx` as variables.
-* **Security:** `graphQLHttp` answers a subscription with status 400 if it has no `onSubscription`. It ran the resolver before, and never cancelled its stream.
-* **Security:** With the older WebSocket protocol, `graphQLWS` closes a connection that `onConnect` rejects, or that sends no `connection_init` within `connectionInitWaitTimeout`.
-* **Security:** An `application/graphql` body larger than Angel's `maxBodySize` is answered with status 413, where it was read whole. One that is not UTF-8 gets status 400.
-* **WebSockets:** `graphQLWS` runs the `shutdownHooks` of the request once its WebSocket is closed and its operations have finished, where they never ran and what they release leaked.
+* **Security:** Requires `graphql_server2` 9.1.0, where a query can no longer run a mutation through a variable's type, or read `$__requestctx` and `$__responsectx`.
+* **Security:** `graphQLHttp` answers a subscription with status 400 if it has no `onSubscription`, instead of leaving its stream open.
+* **Security:** An `application/graphql` body larger than Angel's `maxBodySize` gets status 413, and one that is not UTF-8 status 400.
+* **Security:** With the older WebSocket protocol, a connection is closed if `onConnect` rejects it, or if it sends no `connection_init` in time.
+* **WebSockets:** The `shutdownHooks` of the request run once its WebSocket is closed and its operations have finished.
+* **WebSockets:** Clients get the message of an `AngelHttpException`, and `connection_terminate` closes the WebSocket.
 * **Services:** With a custom `idField`, the id is no longer also part of the service's query.
-* **Services:** `resolveViaServiceIndex` and `resolveViaServiceFindOne` pass on the arguments `id` and `data` in the query, where they were ignored.
-* **Requests:** An `operationName` that is `null` or empty, as some clients send, is accepted.
-* **WebSockets:** The message of an `AngelHttpException` is given to clients, as `graphQLHttp` does.
-* **WebSockets:** `connection_terminate`, of the older protocol, closes the WebSocket.
-* **Security:** Requires `graphql_server2` 9.1.0, where a query, even by GET, can no longer run a mutation through the type of a variable.
+* **Services:** `resolveViaServiceIndex` and `resolveViaServiceFindOne` pass on the arguments `id` and `data` in the query.
+* **Requests:** An `operationName` can be `null` or empty.
 
 ## 10.0.0
 

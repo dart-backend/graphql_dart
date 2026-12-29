@@ -243,4 +243,4 @@ void main() {
 
 `validate` returns a failed `ValidationResult` for input of the wrong type, rather than throwing. An `Int` is accepted, and converted, where a `Float` is expected.
 
-See the [change log](https://pub.dev/packages/graphql_schema2/changelog) for what changed in 8.0.0.
+See the [change log](https://pub.dev/packages/graphql_schema2/changelog) for what changed in each version.

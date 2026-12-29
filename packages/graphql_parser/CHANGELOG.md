@@ -4,8 +4,8 @@
 
 ### Breaking changes in 9.0.0
 
-* **Breaking:** An empty selection set `{ }`, argument list `()` or list of variable definitions `()` is a syntax error, as in the specification.
-* **Breaking:** So is a document with selection sets, lists or input objects nested more than 500 levels deep, which could overflow the stack. Set the new `maxDepth` of `Parser` for another limit.
+* **Breaking:** Empty braces or parentheses, `{ }` for a selection set and `()` for arguments or variable definitions, are a syntax error.
+* **Breaking:** So is a document nested more than 500 levels deep. Set the new `maxDepth` of `Parser` for another limit.
 
 ### New in 9.0.0
 
@@ -14,8 +14,8 @@
 
 ### Fixes in 9.0.0
 
-* **Nesting:** Large lists, input objects and selection sets that are nested deep are read in the time of flat ones, where they could take seconds.
-* **Strings:** Strings of millions of characters are read, where they overflowed the stack.
+* **Performance:** Deeply nested documents are parsed in linear time.
+* **Strings:** Very long strings no longer overflow the stack.
 
 ## 8.0.0
 
