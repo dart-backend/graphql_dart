@@ -18,6 +18,9 @@ abstract class Server {
   final Completer _done = Completer();
   StreamSubscription<OperationMessage>? _sub;
   bool _init = false, _ended = false;
+
+  /// Completes when the running [onConnect] is done.
+  Completer<void>? _connecting;
   Timer? _timer;
 
   /// The running operations, by id, so that `stop` and the end of the
@@ -31,7 +34,9 @@ abstract class Server {
   Server(this.client, {this.keepAliveInterval}) {
     _sub = client.stream.listen(
       (msg) async {
-        if ((msg.type == OperationMessage.gqlConnectionInit) && !_init) {
+        if (msg.type == OperationMessage.gqlConnectionInit) {
+          if (_init || _connecting != null) return;
+          var connecting = _connecting = Completer<void>();
           try {
             Map? connectionParams;
             if (msg.payload is Map) {
@@ -67,8 +72,17 @@ abstract class Server {
             } else {
               _reportError(e.toString());
             }
+          } finally {
+            _connecting = null;
+            connecting.complete();
           }
-        } else if (_init) {
+          return;
+        }
+
+        // Clients send operations without waiting for the connection to be
+        // acknowledged, which takes as long as onConnect does.
+        await _connecting?.future;
+        if (_init && !_ended) {
           if (msg.type == OperationMessage.gqlStart) {
             await _start(msg);
           } else if (msg.type == OperationMessage.gqlStop) {
@@ -159,9 +173,7 @@ abstract class Server {
       return _finish(id, operation);
     }
 
-    if (data is Map && data.keys.length == 1 && data.containsKey('data')) {
-      data = data['data'];
-    }
+    if (data is Map && data['data'] is Stream) data = data['data'];
 
     if (data is Stream) {
       operation.subscription = data.listen(

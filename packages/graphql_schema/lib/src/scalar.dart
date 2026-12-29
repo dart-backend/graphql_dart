@@ -135,9 +135,18 @@ class GraphQLNumType<T extends num> extends GraphQLScalarType<T, T> {
       }
       return ValidationResult._failure(['Expected "$key" to be $name.']);
     }
+    if (!input.isFinite) {
+      return ValidationResult._failure(['Expected "$key" to be finite.']);
+    }
 
     return ValidationResult._ok(input);
   }
+
+  /// Also converts an integer to a [double], if that is what [T] is.
+  @override
+  T? convert(value) => value is int && T == double
+      ? value.toDouble() as T
+      : super.convert(value);
 
   @override
   T deserialize(num serialized) {
@@ -146,8 +155,12 @@ class GraphQLNumType<T extends num> extends GraphQLScalarType<T, T> {
     throw ArgumentError.value(serialized, 'serialized', 'Expected $name.');
   }
 
+  /// Throws a [GraphQLException] for infinity and NaN, which JSON does not have.
   @override
   T serialize(T value) {
+    if (!value.isFinite) {
+      throw GraphQLException.fromMessage('$name cannot represent $value.');
+    }
     return value;
   }
 

@@ -5,6 +5,8 @@
 ### Breaking changes in 9.1.0
 
 * **Breaking:** A request that selects an unknown field, or uses an unknown fragment, type or variable, is rejected before it runs, where the field was left out.
+* **Breaking:** So is one with an unknown or misplaced directive, an unknown, repeated, missing or invalid argument, or an object field without a selection, as in `{ user }`.
+* **Breaking:** A variable given as `null` is `null`, where it took the default of the variable or argument. Omit it to get the default.
 * **Breaking:** Different fields, or one field with different arguments, cannot share a response key, as in `{ create(n: 1) create(n: 2) }`. Give them aliases.
 * **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved, also the later ones of a mutation. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
 * **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
@@ -15,10 +17,12 @@
 * Requires Dart 3.14 or later, and `graphql_parser2` and `graphql_schema2` 9.0.0.
 * The whole public API is documented.
 * Errors have the `path` of the field that failed.
-* Introspection has the newer fields that tools ask for, such as `specifiedByURL` and `isRepeatable`.
+* Introspection has the newer fields that tools ask for, such as `specifiedByURL` and `isRepeatable`, and lists `@skip`, `@include` and `@jsonpath`.
+* `textChannel` gives the text messages of a WebSocket to a `TransportWSServer` or `RemoteClient`. Use it instead of `webSocket.cast<String>()`, which kept the server from closing the connection.
 
 ### Fixes in 9.1.0
 
+* **Security:** A variable of an object type, as in `query ($m: Mutation = {wipe: true})`, is rejected, where it ran the resolvers of that type, even of mutations in a query.
 * **Security:** A request can no longer read `globalVariables` as variables, such as `$__requestctx`. Resolvers still find them among their arguments.
 * **Subscriptions:** The resolver of a subscription finds `globalVariables`, such as `__requestctx`, among its arguments, as other resolvers do.
 * **Variables:** A variable of another type than its argument is rejected, such as an `Int` for a `String`, or an `Int` for a `Float`. `ID` and `String` stay interchangeable.
@@ -28,10 +32,14 @@
 * **Lists:** Several invalid items in a list are one failed request, where the errors after the first were uncaught, and could end the server.
 * **Security:** An invalid `graphql-transport-ws` message with a long type or id closes its connection, where it threw an uncaught error and left it open.
 * **Security:** A fragment that spreads itself, directly or through others, is rejected, where it could overflow the stack or never end.
+* **WebSockets:** A result that cannot be written as JSON is an error of its operation, where it was uncaught and the client got no answer.
+* **WebSockets:** With the older protocol, a `start` sent while `onConnect` still runs is served after it, instead of dropped.
+* **WebSockets:** With the older protocol, messages after `connection_terminate` no longer throw, and a field named `data` keeps its name.
+* **Fragments:** A fragment can be on an interface of the query type, and on a `polymorphicName` wherever its type is.
 * **Fragments:** `... on Dog` no longer applies to another type that has all of Dog's fields.
 * **Unions and interfaces:** Resolvers can return model objects, told apart by the new `isTypeOf` of `graphql_schema2` 9.0.0.
 * **Variables:** Enum and `Date` variables work within an input object or list, as in `{color: $c}`.
-* **Input objects:** A field given as a variable that was omitted, as in `{n: $n}`, takes its default.
+* **Input objects:** A field given as a variable that was omitted, as in `{n: $n}`, takes its default. Defaults that are input objects have the defaults of their own fields.
 * **Arguments:** An `ID` accepts an integer, and a list a single value, with `graphql_schema2` 9.0.0.
 * **Arguments:** A literal `null` is accepted for a nullable argument.
 * **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.

@@ -7,7 +7,6 @@ import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
 import 'package:graphql_server2/graphql_transport_ws.dart';
 import 'package:graphql_server2/subscriptions_transport_ws.dart' as stw;
-import 'package:stream_channel/stream_channel.dart';
 import 'package:web_socket_channel/io.dart';
 
 /// The WebSocket subprotocol of the `graphql-transport-ws` protocol, of the
@@ -103,7 +102,7 @@ RequestHandler graphQLWS(
       },
     );
     var channel = IOWebSocketChannel(socket);
-    var text = _textChannel(channel);
+    var text = textChannel(channel);
     var run = _Runner(graphQL, req, res);
 
     if (socket.protocol == graphQLTransportWSProtocol) {
@@ -126,16 +125,6 @@ RequestHandler graphQLWS(
       await server.done;
     }
   };
-}
-
-/// The text messages of [webSocket], written to it one by one rather than
-/// piped with `addStream`, which would keep its sink from being closed with
-/// a close code.
-StreamChannel<String> _textChannel(IOWebSocketChannel webSocket) {
-  var outgoing = StreamController<String>();
-  outgoing.stream.listen(webSocket.sink.add);
-  webSocket.sink.done.whenComplete(outgoing.close);
-  return StreamChannel(webSocket.stream.cast<String>(), outgoing.sink);
 }
 
 /// Runs the operations of the WebSocket of [req].

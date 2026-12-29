@@ -51,7 +51,7 @@ void main() async {
 }
 ```
 
-If only some fields fail, the others are still resolved. The exception then has their `data`, where a field that failed is `null` (or its parent, if it is non-null), and `toJson()` gives the whole response, `{errors: [...], data: {...}}`. Each error has the `path` of its field, and an `originalError` and `stackTrace` for your logs if a resolver threw anything but a `GraphQLException`. A request with an unknown field is rejected before it runs.
+If only some fields fail, the others are still resolved. The exception then has their `data`, where a field that failed is `null` (or its parent, if it is non-null), and `toJson()` gives the whole response, `{errors: [...], data: {...}}`. Each error has the `path` of its field, and an `originalError` and `stackTrace` for your logs if a resolver threw anything but a `GraphQLException`. An invalid request, such as one with an unknown field or argument, is rejected before it runs.
 
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 
@@ -124,16 +124,18 @@ class MyServer extends TransportWSServer {
 }
 
 // With a `WebSocketChannel` of `package:web_socket_channel`:
-// MyServer(webSocket.cast<String>(), graphQL, close: webSocket.sink.close);
+// MyServer(textChannel(webSocket), graphQL, close: webSocket.sink.close);
 ```
 
-It acknowledges connections (override `onConnect` to authenticate them), answers pings, stops an operation when the client completes it or the connection ends, and closes the connection with the protocol's close codes when it is broken, such as an operation before the connection is acknowledged.
+Use `textChannel` rather than `webSocket.cast<String>()`, which would keep the server from closing the connection.
+
+The server acknowledges connections (override `onConnect` to authenticate them), answers pings, stops an operation when the client completes it or the connection ends, and closes the connection with the protocol's close codes when it is broken, such as an operation before the connection is acknowledged.
 
 For the older protocol, extend the `Server` class in the same way. This is how `graphQLWS` in `package:angel3_graphql` serves one WebSocket with it:
 
 ```dart
 var channel = IOWebSocketChannel(socket);
-var client = stw.RemoteClient(channel.cast<String>());
+var client = stw.RemoteClient(textChannel(channel));
 var server = _GraphQLWSServer(client, graphQL, req, res, keepAliveInterval);
 await server.done;
 ```

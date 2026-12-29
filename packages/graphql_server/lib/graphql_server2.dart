@@ -87,6 +87,10 @@ class GraphQL {
 
   GraphQLSchema _schema;
 
+  /// The query type as it was given: [_schema]'s may be a copy with the fields
+  /// of introspection, which does not have its interfaces.
+  final GraphQLObjectType? _queryType;
+
   /// What is known of the variables whose values are a map that
   /// [coerceVariableValues] returned.
   static final _variables = Expando<_Variables>();
@@ -100,7 +104,8 @@ class GraphQL {
     bool introspect = true,
     this.defaultFieldResolver,
     List<GraphQLType> customTypes = const <GraphQLType>[],
-  }) : _schema = schema {
+  }) : _schema = schema,
+       _queryType = schema.queryType {
     if (customTypes.isNotEmpty == true) {
       this.customTypes.addAll(customTypes);
     }
@@ -284,8 +289,9 @@ class GraphQL {
     return data;
   }
 
-  /// Throws if [operation], or a fragment it uses, selects a field its type does
-  /// not define, or refers to an unknown fragment, type or variable.
+  /// Throws if [operation], or a fragment it uses, is invalid: for example, if it
+  /// selects a field its type does not define, refers to an unknown argument,
+  /// directive, fragment, type or variable, or has a value of the wrong type.
   void _checkFields(
     DocumentContext document,
     OperationDefinitionContext operation,
@@ -312,8 +318,15 @@ class GraphQL {
       var name = condition.typeName.name;
       // Introspection extends a copy of the query type, so the root is not
       // looked up among the other types.
-      for (var type in [parent, root]) {
+      for (var type in [
+        parent,
+        root,
+        if (parent is GraphQLUnionType) ...parent.possibleTypes,
+      ]) {
         if (type.name == name) return type;
+        if (type is GraphQLObjectType && type.polymorphicName == name) {
+          return type;
+        }
       }
       GraphQLType? type;
       try {
@@ -331,15 +344,42 @@ class GraphQL {
       return null;
     }
 
-    var defined = {
-      for (var definition
-          in operation.variableDefinitions?.variableDefinitions ??
-              const <VariableDefinitionContext>[])
-        definition.variable.name,
-    };
+    // The declared type of each variable, or null if it is reported here.
+    var defined = <String, TypeContext?>{};
+    for (var definition
+        in operation.variableDefinitions?.variableDefinitions ??
+            const <VariableDefinitionContext>[]) {
+      var VariableDefinitionContext(:variable, type: declared) = definition;
+      if (defined.containsKey(variable.name)) {
+        report(
+          'There can be only one variable named "\$${variable.name}".',
+          variable.span,
+        );
+        continue;
+      }
+      defined[variable.name] = null;
+      GraphQLType type;
+      try {
+        type = _innermost(convertType(declared));
+      } on ArgumentError {
+        report('Unknown type "${declared.span.text}".', declared.span);
+        continue;
+      }
+      // Converting input of an object type would call its resolvers.
+      if (type is GraphQLObjectType || type is GraphQLUnionType) {
+        report(
+          'Variable "\$${variable.name}" cannot be of type '
+          '"${declared.span.text}", which is not an input type.',
+          declared.span,
+        );
+        continue;
+      }
+      defined[variable.name] = declared;
+    }
+
     void checkVariables(InputValueContext? value) {
       for (var variable in _variablesIn(value)) {
-        if (!defined.contains(variable.name)) {
+        if (!defined.containsKey(variable.name)) {
           report(
             'Variable "\$${variable.name}" is not defined.',
             variable.span,
@@ -348,46 +388,158 @@ class GraphQL {
       }
     }
 
-    void checkDirectives(Iterable<DirectiveContext> directives) {
-      for (var directive in directives) {
-        checkVariables(directive.value);
-        for (var argument in directive.arguments) {
-          checkVariables(argument.value);
+    void checkArguments(
+      String owner,
+      FileSpan? span,
+      List<ArgumentContext> arguments,
+      Map<String, ({GraphQLType type, bool isOptional})> inputs,
+    ) {
+      var given = <String>{};
+      for (var argument in arguments) {
+        var ArgumentContext(:name, :value) = argument;
+        checkVariables(value);
+        if (!given.add(name)) {
+          report(
+            'There can be only one argument named "$name".',
+            argument.span,
+          );
+          continue;
+        }
+        var type = inputs[name]?.type;
+        if (type == null) {
+          report('Unknown argument "$name" of $owner.', argument.span);
+          continue;
+        }
+        for (var repeated in _repeatedFieldsIn(value)) {
+          report(
+            'There can be only one input field named "${repeated.text}".',
+            repeated.span,
+          );
+        }
+        if (value is VariableContext) {
+          var declared = defined[value.name];
+          if (declared != null && !_variableFits(declared, type)) {
+            errors.addAll(_misfit(value, declared, name, type).errors);
+          }
+        } else if (_variablesIn(value).isEmpty) {
+          // A value with variables is checked with theirs, when it is used.
+          try {
+            _coerceInput(name, type, owner, value, value.computeValue({}));
+          } on GraphQLException catch (e) {
+            errors.addAll(e.errors);
+          } catch (_) {
+            // Thrown by a custom type: an error of the field, once it is run.
+          }
         }
       }
+      for (var MapEntry(key: name, value: input) in inputs.entries) {
+        if (!input.isOptional && !given.contains(name)) {
+          report('Missing value for argument "$name" of $owner.', span);
+        }
+      }
+    }
+
+    var directiveTypes = {
+      for (var type in [...builtInDirectives, ...?schema.directiveTypes])
+        type.name: type,
+    };
+    void checkDirectives(
+      Iterable<DirectiveContext> directives,
+      DirectiveLocation location,
+    ) {
+      var given = <String>{};
+      for (var directive in directives) {
+        // The syntax `@name: value` is not of the specification.
+        if (directive.value != null) {
+          checkVariables(directive.value);
+          continue;
+        }
+        var name = directive.nameToken!.text;
+        var type = directiveTypes[name];
+        if (type == null) {
+          report('Unknown directive "@$name".', directive.span);
+          continue;
+        }
+        if (!type.locations.contains(location)) {
+          report('Directive "@$name" cannot be used here.', directive.span);
+          continue;
+        }
+        if (!given.add(name)) {
+          report('Directive "@$name" can be used only once.', directive.span);
+          continue;
+        }
+        checkArguments(
+          'directive "@$name"',
+          directive.span,
+          directive.arguments,
+          {
+            for (var input in type.inputFields)
+              input.name: (
+                type: input.type,
+                isOptional:
+                    input.type is! GraphQLNonNullableType ||
+                    input.defaultValue != null,
+              ),
+          },
+        );
+      }
+    }
+
+    for (var definition
+        in operation.variableDefinitions?.variableDefinitions ??
+            const <VariableDefinitionContext>[]) {
+      checkDirectives(
+        definition.directives,
+        DirectiveLocation.variableDefinition,
+      );
     }
 
     var visited = <(String?, GraphQLType)>{};
     void check(SelectionSetContext selectionSet, GraphQLType type) {
       for (var selection in selectionSet.selections) {
-        final Directives? holder =
-            selection.field ??
-            selection.fragmentSpread ??
-            selection.inlineFragment;
-        checkDirectives(holder?.directives ?? const []);
-
         if (selection.field case var field?) {
-          for (var argument in field.arguments) {
-            checkVariables(argument.value);
-          }
+          checkDirectives(field.directives, DirectiveLocation.field);
           var name = field.fieldName.alias?.name ?? field.fieldName.name;
-          if (name == '__typename') continue;
-          var fieldType = type is GraphQLObjectType
-              ? type.fields.firstWhereOrNull((f) => f.name == name)?.type
+          var definition = name == '__typename'
+              ? _typenameField
+              : type is GraphQLObjectType
+              ? type.fields.firstWhereOrNull((f) => f.name == name)
               : null;
-          if (fieldType == null) {
+          if (definition == null) {
             report(
               'Cannot query field "$name" on type "${type.name}".',
               field.fieldName.span,
             );
             continue;
           }
+          checkArguments(
+            'field "$name"',
+            field.fieldName.span,
+            field.arguments,
+            {
+              for (var input in definition.inputs)
+                input.name: (
+                  type: input.type,
+                  isOptional:
+                      input.type is! GraphQLNonNullableType ||
+                      input.defaultValue != null ||
+                      input.defaultsToNull,
+                ),
+            },
+          );
           var fields = field.selectionSet;
-          if (fields == null) continue;
-          var inner = _innermost(fieldType);
+          var inner = _innermost(definition.type);
           if (inner is GraphQLObjectType || inner is GraphQLUnionType) {
-            check(fields, inner);
-          } else {
+            if (fields != null) {
+              check(fields, inner);
+            } else {
+              report(
+                'Field "$name" must have a selection of the fields of type '
+                '"${inner.name}".',
+                field.fieldName.span,
+              );
+            }
+          } else if (fields != null) {
             report(
               'Field "$name" cannot have a selection, since type "${inner.name}" '
               'has no fields.',
@@ -395,6 +547,7 @@ class GraphQL {
             );
           }
         } else if (selection.fragmentSpread case var spread?) {
+          checkDirectives(spread.directives, DirectiveLocation.fragmentSpread);
           var fragment = document.definitions
               .whereType<FragmentDefinitionContext>()
               .firstWhereOrNull((f) => f.name == spread.name);
@@ -404,9 +557,17 @@ class GraphQL {
           }
           var on = typeOf(fragment.typeCondition, type);
           if (on != null && visited.add((fragment.name, on))) {
+            checkDirectives(
+              fragment.directives,
+              DirectiveLocation.fragmentDefinition,
+            );
             check(fragment.selectionSet, on);
           }
         } else if (selection.inlineFragment case var fragment?) {
+          checkDirectives(
+            fragment.directives,
+            DirectiveLocation.inlineFragment,
+          );
           var condition = fragment.typeCondition;
           var on = condition == null ? type : typeOf(condition, type);
           if (on != null) check(fragment.selectionSet, on);
@@ -414,7 +575,14 @@ class GraphQL {
       }
     }
 
-    checkDirectives(operation.directives);
+    checkDirectives(
+      operation.directives,
+      operation.isMutation
+          ? DirectiveLocation.mutation
+          : operation.isSubscription
+          ? DirectiveLocation.subscription
+          : DirectiveLocation.query,
+    );
     check(operation.selectionSet, root);
     if (errors.isNotEmpty) throw GraphQLException(errors);
 
@@ -423,6 +591,73 @@ class GraphQL {
       typeOf,
       _innermost,
     ).check(operation.selectionSet, root);
+  }
+
+  static final _typenameField = GraphQLObjectField(
+    '__typename',
+    graphQLString.nonNullable(),
+    resolve: null,
+  );
+
+  /// The names of the fields that an input object within [value] repeats.
+  Iterable<Token> _repeatedFieldsIn(InputValueContext value) sync* {
+    if (value is ListValueContext) {
+      yield* value.values.expand(_repeatedFieldsIn);
+    }
+    if (value is ObjectValueContext) {
+      var names = <String>{};
+      for (var field in value.fields) {
+        if (!names.add(field.nameToken.text)) yield field.nameToken;
+        yield* _repeatedFieldsIn(field.value);
+      }
+    }
+  }
+
+  /// The error of [variable], of type [declared], as the argument [name] of
+  /// [type].
+  GraphQLException _misfit(
+    VariableContext variable,
+    TypeContext declared,
+    String name,
+    GraphQLType type,
+  ) => GraphQLException.fromSourceSpan(
+    'Variable "\$${variable.name}" of type "${declared.span.text}" cannot '
+    'be used for argument "$name" of type "$type".',
+    variable.span,
+  );
+
+  /// Validates [input], the value of [source], for the argument [name] of
+  /// [owner], and converts it to a Dart value of [type].
+  Object? _coerceInput(
+    String name,
+    GraphQLType type,
+    String owner,
+    InputValueContext source,
+    Object? input,
+  ) {
+    // An explicit null is a value of any nullable type.
+    if (input == null && type is! GraphQLNonNullableType) return null;
+
+    var location = _locationOf(source.span!);
+    var message =
+        'Type coercion error for value of argument "$name" of $owner.';
+    try {
+      var validation = type.validate(name, input);
+      if (validation.successful) return type.deserialize(validation.value);
+      throw _errorsAt(['$message ($input)', ...validation.errors], location);
+    } on TypeError catch (e) {
+      throw _errorsAt(['$message [$input]', '$e'], location);
+    }
+  }
+
+  /// The [value] an argument of [type] has by default, with the defaults of the
+  /// fields of input objects in it.
+  Object? _defaultOf(GraphQLType type, Object? value) {
+    if (value == null || _innermost(type) is! GraphQLInputObjectType) {
+      return value;
+    }
+    var validation = type.validate('default', type.serialize(value));
+    return validation.successful ? type.deserialize(validation.value) : value;
   }
 
   /// The variables that [value] is, or has within its lists and objects.
@@ -622,9 +857,11 @@ class GraphQL {
       //if (variableName == null) {
       //  continue;
       //}
-      var value =
-          variableValues[variableName] ??
-          defaultValue?.value.computeValue(variableValues);
+      // A given null is not replaced by the default.
+      var isGiven = variableValues.containsKey(variableName);
+      var value = isGiven
+          ? variableValues[variableName]
+          : defaultValue?.value.computeValue(variableValues);
       dynamic toSet;
 
       final jp = getDirectiveValue(
@@ -654,7 +891,7 @@ class GraphQL {
       variables.given[variableName] = value;
       if (jp != null) {
         variables.inputs[variableName] = toSet;
-      } else if (value != null || variableValues.containsKey(variableName)) {
+      } else if (isGiven || defaultValue != null) {
         variables.inputs[variableName] = value;
       }
     }
@@ -1066,7 +1303,12 @@ class GraphQL {
           argument.complete(null);
           variables.failures[name] = e;
         }
-        variables?.inputs[name] = value ?? variables.given[name];
+        final input = value ?? variables?.given[name];
+        if (input != null) {
+          variables?.inputs[name] = input;
+        } else {
+          variables?.inputs.remove(name);
+        }
       }
     }
 
@@ -1145,11 +1387,7 @@ class GraphQL {
       if (value is VariableContext) {
         final declared = _variables[variableValues]?.types[value.name];
         if (declared != null && !_variableFits(declared, argumentType)) {
-          throw GraphQLException.fromSourceSpan(
-            'Variable "\$${value.name}" of type "${declared.span.text}" cannot '
-            'be used for argument "$argumentName" of type "$argumentType".',
-            value.span,
-          );
+          throw _misfit(value, declared, argumentName, argumentType);
         }
       }
 
@@ -1186,20 +1424,27 @@ class GraphQL {
           }
           coercedValues[argumentName] = variableValue;
           continue;
-        } else if (argumentType is GraphQLNonNullableType) {
-          throw GraphQLException.fromSourceSpan(
-            'Argument "$argumentName" of field "$fieldName" cannot be null.',
-            value.span,
-          );
         }
 
-        // A null or omitted variable falls back to the argument's default.
+        // An omitted variable falls back to the argument's default; null does
+        // not.
+        if (_variables[variableValues]?.inputs.containsKey(value.name) ??
+            false) {
+          if (argumentType is GraphQLNonNullableType) {
+            throw GraphQLException.fromSourceSpan(
+              'Argument "$argumentName" of field "$fieldName" cannot be null.',
+              value.span,
+            );
+          }
+          coercedValues[argumentName] = null;
+          continue;
+        }
         argumentValue = null;
       }
 
       if (argumentValue == null) {
         if (defaultValue != null || argumentDefinition.defaultsToNull) {
-          coercedValues[argumentName] = defaultValue;
+          coercedValues[argumentName] = _defaultOf(argumentType, defaultValue);
         } else if (argumentType is GraphQLNonNullableType) {
           throw GraphQLException.fromMessage(
             'Missing value for argument "$argumentName" of field "$fieldName".',
@@ -1216,59 +1461,13 @@ class GraphQL {
               variableValues as Map<String, dynamic>,
         );
 
-        // An explicit null is a value of any nullable type.
-        if (inputValue == null && argumentType is! GraphQLNonNullableType) {
-          coercedValues[argumentName] = null;
-          continue;
-        }
-
-        try {
-          final validation = argumentType.validate(argumentName, inputValue);
-
-          if (!validation.successful) {
-            var errors = <GraphQLExceptionError>[
-              GraphQLExceptionError(
-                'Type coercion error for value of argument "$argumentName" of field "$fieldName". ($inputValue)',
-                locations: [
-                  GraphExceptionErrorLocation.fromSourceLocation(
-                    argumentValue.value.span!.start,
-                  ),
-                ],
-              ),
-            ];
-
-            for (var error in validation.errors) {
-              var err = argumentValue.value.span?.start;
-              var locations = <GraphExceptionErrorLocation>[];
-              if (err != null) {
-                locations.add(
-                  GraphExceptionErrorLocation.fromSourceLocation(err),
-                );
-              }
-              errors.add(GraphQLExceptionError(error, locations: locations));
-            }
-
-            throw GraphQLException(errors);
-          } else {
-            final coercedValue = argumentType.deserialize(validation.value);
-
-            coercedValues[argumentName] = coercedValue;
-          }
-        } on TypeError catch (e) {
-          var err = argumentValue.value.span?.start;
-          var locations = <GraphExceptionErrorLocation>[];
-          if (err != null) {
-            locations.add(GraphExceptionErrorLocation.fromSourceLocation(err));
-          }
-
-          throw GraphQLException(<GraphQLExceptionError>[
-            GraphQLExceptionError(
-              'Type coercion error for value of argument "$argumentName" of field "$fieldName". [$inputValue]',
-              locations: locations,
-            ),
-            GraphQLExceptionError(e.toString(), locations: locations),
-          ]);
-        }
+        coercedValues[argumentName] = _coerceInput(
+          argumentName,
+          argumentType,
+          'field "$fieldName"',
+          argumentValue.value,
+          inputValue,
+        );
       }
     }
 
@@ -1574,7 +1773,13 @@ class GraphQL {
 
         if (fragment == null) continue;
         var fragmentType = fragment.typeCondition;
-        if (!doesFragmentTypeApply(objectType, fragmentType)) continue;
+        if (!doesFragmentTypeApply(
+          objectType,
+          fragmentType,
+          parentType: parentType,
+        )) {
+          continue;
+        }
         var fragmentSelectionSet = fragment.selectionSet;
         var fragmentGroupFieldSet = collectFields(
           document,
@@ -1582,6 +1787,7 @@ class GraphQL {
           fragmentSelectionSet,
           variableValues,
           visitedFragments: visitedFragments,
+          parentType: parentType,
         );
 
         for (var responseKey in fragmentGroupFieldSet.keys) {
@@ -1610,6 +1816,7 @@ class GraphQL {
           fragmentSelectionSet,
           variableValues,
           visitedFragments: visitedFragments,
+          parentType: parentType,
         );
 
         for (var responseKey in fragmentGroupFieldSet.keys) {
@@ -1673,6 +1880,8 @@ class GraphQL {
     TypeConditionContext fragmentType, {
     GraphQLObjectType? parentType,
   }) {
+    if (identical(objectType, _schema.queryType)) objectType = _queryType;
+    if (objectType?.polymorphicName == fragmentType.typeName.name) return true;
     var type = convertType(
       TypeContext(fragmentType.typeName, null),
       usePolymorphicName: true,

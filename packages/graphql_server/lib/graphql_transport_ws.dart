@@ -12,3 +12,4 @@ library;
 
 export 'src/transport_ws/message.dart';
 export 'src/transport_ws/server.dart';
+export 'src/text_channel.dart';

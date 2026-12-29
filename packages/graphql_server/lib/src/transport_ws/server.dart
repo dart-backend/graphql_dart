@@ -215,14 +215,8 @@ abstract class TransportWSServer {
     } catch (e) {
       if (!operation.isActive(this, id)) return;
       if (e is GraphQLException && e.hasData) {
-        _send(
-          TransportWSMessage(
-            TransportWSMessage.next,
-            id: id,
-            payload: e.toJson(),
-          ),
-        );
-        return _complete(id);
+        if (_sendResult(id, e.toJson())) _complete(id);
+        return;
       }
       return _sendError(id, e);
     }
@@ -236,15 +230,7 @@ abstract class TransportWSServer {
     if (result is Stream) {
       operation.subscription = result.listen(
         (event) {
-          if (operation.isActive(this, id)) {
-            _send(
-              TransportWSMessage(
-                TransportWSMessage.next,
-                id: id,
-                payload: event,
-              ),
-            );
-          }
+          if (operation.isActive(this, id)) _sendResult(id, event);
         },
         onError: (Object e) {
           if (operation.isActive(this, id)) _sendError(id, e);
@@ -255,14 +241,21 @@ abstract class TransportWSServer {
         cancelOnError: true,
       );
     } else {
+      if (_sendResult(id, {'data': result})) _complete(id);
+    }
+  }
+
+  /// Sends [result] of operation [id]. If it cannot be written as JSON, ends the
+  /// operation with an error instead, and returns `false`.
+  bool _sendResult(String id, Object? result) {
+    try {
       _send(
-        TransportWSMessage(
-          TransportWSMessage.next,
-          id: id,
-          payload: {'data': result},
-        ),
+        TransportWSMessage(TransportWSMessage.next, id: id, payload: result),
       );
-      _complete(id);
+      return true;
+    } on JsonUnsupportedObjectError catch (e) {
+      _sendError(id, 'The result cannot be written as JSON: $e');
+      return false;
     }
   }
 

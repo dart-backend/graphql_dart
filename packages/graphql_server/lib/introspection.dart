@@ -34,8 +34,10 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
       field(
         'directives',
         listOf(directiveType),
-        resolve: (_, _) =>
-            schema.directiveTypes, // TODO: Actually fetch directives
+        resolve: (_, _) => {
+          for (var type in [...builtInDirectives, ...?schema.directiveTypes])
+            type.name: type,
+        }.values.toList(),
       ),
     ],
   );
@@ -76,8 +78,39 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
     queryType: objectType(schema.queryType!.name, fields: fields),
     mutationType: schema.mutationType,
     subscriptionType: schema.subscriptionType,
+    directiveTypes: schema.directiveTypes,
   );
 }
+
+/// The directives that requests can use with any schema: `@skip`, `@include`
+/// and `@jsonpath`.
+final List<GraphQLDirectiveType> builtInDirectives = [
+  for (var (name, description) in [
+    ('skip', 'Leaves out this field or fragment if the argument is true.'),
+    (
+      'include',
+      'Includes this field or fragment only if the argument is true.',
+    ),
+  ])
+    GraphQLDirectiveType(
+      name,
+      description: description,
+      locations: {
+        DirectiveLocation.field,
+        DirectiveLocation.fragmentSpread,
+        DirectiveLocation.inlineFragment,
+      },
+      inputFields: [inputField('if', graphQLBoolean.nonNullable())],
+    ),
+  GraphQLDirectiveType(
+    'jsonpath',
+    description:
+        'Reads the variable from the result of an earlier field, such as '
+        r'`$.create.id`.',
+    locations: {DirectiveLocation.variableDefinition},
+    inputFields: [inputField('path', graphQLString.nonNullable())],
+  ),
+];
 
 GraphQLObjectType? _typeType;
 
@@ -262,6 +295,13 @@ GraphQLObjectType _createTypeType() {
       field(
         'inputFields',
         listOf(inputValueType.nonNullable()),
+        inputs: [
+          GraphQLFieldInput(
+            'includeDeprecated',
+            graphQLBoolean,
+            defaultValue: false,
+          ),
+        ],
         resolve: (obj, _) {
           if (obj is GraphQLInputObjectType) {
             return obj.inputFields;
@@ -311,6 +351,13 @@ GraphQLObjectType _createFieldType() {
       field(
         'args',
         listOf(inputValueType.nonNullable()).nonNullable(),
+        inputs: [
+          GraphQLFieldInput(
+            'includeDeprecated',
+            graphQLBoolean,
+            defaultValue: false,
+          ),
+        ],
         resolve: (f, _) => (f as GraphQLObjectField).inputs,
       ),
     ],
@@ -431,6 +478,13 @@ GraphQLObjectType _reflectDirectiveType() {
       field(
         'args',
         listOf(inputValueType.nonNullable()).nonNullable(),
+        inputs: [
+          GraphQLFieldInput(
+            'includeDeprecated',
+            graphQLBoolean,
+            defaultValue: false,
+          ),
+        ],
         resolve: (obj, _) => (obj as GraphQLDirectiveType).inputFields,
       ),
     ],

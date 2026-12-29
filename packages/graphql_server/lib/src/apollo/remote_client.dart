@@ -27,7 +27,7 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
         } on ArgumentError {
           return;
         }
-        _ctrl.local.sink.add(message);
+        _addTo(_ctrl.local.sink, message);
       },
       onError: _ctrl.local.sink.addError,
       onDone: _ctrl.local.sink.close,
@@ -46,7 +46,7 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
   static StreamChannel<Map> _jsonChannel(StreamChannel<String> channel) {
     var outgoing = StreamController<Map>();
     outgoing.stream
-        .map(json.encode)
+        .map(_encode)
         .listen((m) => _addTo(channel.sink, m), onDone: channel.sink.close);
     return StreamChannel(
       channel.stream.expand((text) {
@@ -59,6 +59,22 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
       }),
       outgoing.sink,
     );
+  }
+
+  /// The JSON of [message], with an error for a payload that has none.
+  static String _encode(Map message) {
+    try {
+      return json.encode(message);
+    } on JsonUnsupportedObjectError catch (e) {
+      return json.encode({
+        ...message,
+        'payload': {
+          'errors': [
+            {'message': 'The result cannot be written as JSON: $e'},
+          ],
+        },
+      });
+    }
   }
 
   /// Adds [message] to [sink], unless the sink is closed.

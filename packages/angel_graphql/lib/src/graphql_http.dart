@@ -15,11 +15,16 @@ final ContentType graphQlContentType = ContentType('application', 'graphql');
 /// Validates the body, or the query parameters, of a request of [graphQLHttp].
 final Validator graphQlPostBody = Validator({
   'query*': isNonEmptyString,
-  'operationName': isNonEmptyString,
+  'operationName': _isNullOrString,
   // The name it was read by before 10.0.0, still accepted.
-  'operation_name': isNonEmptyString,
+  'operation_name': _isNullOrString,
   'variables': predicate((dynamic v) => v == null || v is String || v is Map),
 });
+
+final Matcher _isNullOrString = predicate(
+  (dynamic v) => v == null || v is String,
+  'a string',
+);
 
 final RegExp _num = RegExp(r'^[0-9]+$');
 
@@ -157,6 +162,7 @@ RequestHandler graphQLHttp(
         );
       }
       var operationName = map['operationName'] ?? map['operation_name'];
+      if (operationName == '') operationName = null;
       if (operationName != null && operationName is! String) {
         throw AngelHttpException.badRequest(
           message: '"operationName" must be a string.',

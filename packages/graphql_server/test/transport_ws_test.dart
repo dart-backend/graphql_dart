@@ -94,6 +94,28 @@ class _Client {
   void disconnect() => _channel.foreign.sink.close();
 }
 
+/// A scalar whose values cannot be written as JSON.
+class _Odd extends GraphQLScalarType<Object, Object> {
+  @override
+  String get name => 'Odd';
+
+  @override
+  String get description => 'Anything.';
+
+  @override
+  Object serialize(Object value) => value;
+
+  @override
+  Object deserialize(Object serialized) => serialized;
+
+  @override
+  ValidationResult<Object> validate(String key, input) =>
+      ValidationResult.ok(input as Object);
+
+  @override
+  GraphQLType<Object, Object> coerceToInputObject() => this;
+}
+
 /// Waits until [condition] holds.
 Future<void> until(bool Function() condition) async {
   for (var i = 0; i < 100 && !condition(); i++) {
@@ -121,11 +143,17 @@ void main() {
             resolve: (_, args) => 'Hello, ${args['name'] ?? 'world'}!',
           ),
           field('partial', graphQLString, resolve: (_, _) => throw 'Oops'),
+          field('odd', _Odd(), resolve: (_, _) => Object()),
         ],
       ),
       subscriptionType: objectType(
         'Subscription',
         fields: [
+          field(
+            'odd',
+            _Odd(),
+            resolve: (_, _) => Stream.value({'odd': Object()}),
+          ),
           field(
             'tick',
             graphQLInt,
@@ -373,5 +401,45 @@ void main() {
       client.send({'type': 'connection_init'});
       await expectClose(client, TransportWSCloseCode.forbidden);
     });
+  });
+
+  test('a result that is not JSON is the error of its operation', () async {
+    var client = _Client(graphQL);
+    await client.connect();
+    for (var query in ['{ odd }', 'subscription { odd }']) {
+      client.send({
+        'id': '1',
+        'type': 'subscribe',
+        'payload': {'query': query},
+      });
+      var error = await client.next();
+      expect(error['type'], 'error', reason: query);
+      expect(error['id'], '1');
+      expect(
+        error['payload'][0]['message'],
+        contains('cannot be written as JSON'),
+      );
+    }
+    // The connection, and the id, can still be used.
+    client.send({
+      'id': '1',
+      'type': 'subscribe',
+      'payload': {'query': '{ hello }'},
+    });
+    expect((await client.next())['type'], 'next');
+    client.disconnect();
+  });
+
+  test('textChannel can be closed after messages were sent', () async {
+    // The sink of a WebSocket fails if it is closed during addStream.
+    var socket = StreamChannelController<dynamic>();
+    var text = textChannel(socket.local);
+    text.sink.add('a');
+    await Future<void>.delayed(Duration.zero);
+    var received = socket.foreign.stream.toList();
+    await socket.local.sink.close();
+    expect(await received, ['a']);
+    // Dropped, or an error for the sender, but not an uncaught one.
+    await text.sink.close();
   });
 }

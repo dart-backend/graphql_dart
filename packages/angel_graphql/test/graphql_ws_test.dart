@@ -275,4 +275,14 @@ void main() {
       await client.close();
     });
   });
+
+  test('graphql-ws: connection_terminate closes the WebSocket', () async {
+    var client = await connect(['graphql-ws']);
+    client.send({'type': 'connection_init'});
+    expect((await client.next())['type'], 'connection_ack');
+    client
+      ..send({'type': 'connection_terminate'})
+      ..send({'type': 'connection_terminate'});
+    expect(await client.closed(), isNotNull);
+  });
 }

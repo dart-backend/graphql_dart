@@ -521,7 +521,10 @@ class GraphQLInputObjectType
     for (var field in inputFields) {
       // An omitted field takes its default; an explicit null does not.
       if (field.defaultValue != null && !input.containsKey(field.name)) {
-        out[field.name] = field.type.serialize(field.defaultValue);
+        // Validated for the defaults of the fields of an input object in it.
+        var value = field.type.serialize(field.defaultValue);
+        var result = field.type.validate(field.name, value);
+        out[field.name] = result.successful ? result.value : value;
         continue;
       }
       if (field.type is GraphQLNonNullableType) {

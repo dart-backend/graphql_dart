@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
@@ -75,6 +76,7 @@ void main() {
         'Query',
         fields: [
           field('hello', graphQLString, resolve: (_, _) => 'world'),
+          field('data', graphQLString, resolve: (_, _) => 'mine'),
           field(
             'boom',
             graphQLString,
@@ -330,5 +332,64 @@ void main() {
     accepting.complete();
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(received, isEmpty);
+  });
+
+  test('a field named data is kept', () async {
+    start('1', '{ data }');
+    expect((await next())['payload'], {
+      'data': {'data': 'mine'},
+    });
+  });
+
+  test('a start sent while onConnect runs is served after it', () async {
+    var accepting = Completer<void>();
+    var channel = StreamChannelController<Map>();
+    _Server(
+      RemoteClient.withoutJson(channel.local),
+      graphQL,
+      accepting: accepting.future,
+    );
+    var received = <Object?>[];
+    channel.foreign.stream.listen((m) => received.add(m['type']));
+    channel.foreign.sink
+      ..add({'type': 'connection_init'})
+      ..add({
+        'id': '1',
+        'type': 'start',
+        'payload': {'query': '{ hello }'},
+      });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(received, isEmpty);
+    accepting.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(received, ['connection_ack', 'data', 'complete']);
+    await channel.foreign.sink.close();
+  });
+
+  test('messages after connection_terminate are dropped', () async {
+    channel.foreign.sink.add({'type': 'connection_terminate'});
+    await server.done.timeout(const Duration(seconds: 3));
+    // The test fails on an uncaught error.
+    channel.foreign.sink.add({'type': 'connection_terminate'});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  });
+
+  test('a RemoteClient sends an error for what is not JSON', () async {
+    var text = StreamChannelController<String>();
+    var client = RemoteClient(text.local);
+    var sent = text.foreign.stream.first;
+    client.sink.add(
+      OperationMessage(
+        OperationMessage.gqlData,
+        id: '1',
+        payload: {'data': double.infinity},
+      ),
+    );
+    var message = json.decode(await sent) as Map;
+    expect(message, containsPair('id', '1'));
+    expect(
+      message['payload']['errors'][0]['message'],
+      contains('cannot be written as JSON'),
+    );
   });
 }

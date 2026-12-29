@@ -108,6 +108,16 @@ void main() {
       });
     });
 
+    test('accepts a null or empty operationName', () async {
+      for (var key in ['operationName', 'operation_name']) {
+        for (var name in [null, '']) {
+          expect(await postJson({'query': '{ hello }', key: name}), {
+            'data': {'hello': 'Hello, world!'},
+          });
+        }
+      }
+    });
+
     test('accepts operation_name, as before', () async {
       expect(await postJson({'query': document, 'operation_name': 'add'}), {
         'data': {'add': 'added'},
