@@ -1291,17 +1291,30 @@ class GraphQL {
   ) {
     // Not an `async*` loop, whose cancellation would wait for the source's
     // next event: a cancelled subscription stops listening to its source at
-    // once.
-    return sourceStream.asyncMap(
-      (event) => executeSubscriptionEvent(
-        document,
-        subscription,
-        schema,
-        event,
-        variableValues,
-        globalVariables,
-      ),
-    );
+    // once. The future of its cancellation waits for the event being resolved,
+    // so that what its resolvers use can be released after it.
+    Future<void>? running;
+    return sourceStream
+        .asyncMap((event) {
+          var result = executeSubscriptionEvent(
+            document,
+            subscription,
+            schema,
+            event,
+            variableValues,
+            globalVariables,
+          );
+          running = result.then<void>((_) {}, onError: (_) {});
+          return result;
+        })
+        .transform(
+          StreamTransformer(
+            (events, cancelOnError) => _EventSubscription(
+              events.listen(null, cancelOnError: cancelOnError),
+              () => running,
+            ),
+          ),
+        );
   }
 
   /// Executes [subscription] on one event, given as [initialValue].
@@ -2477,4 +2490,43 @@ class _MergeCheck {
       '{${([for (var f in fields) '${f.nameToken.text}: ${_literal(f.value)}']..sort()).join(', ')}}',
     _ => json.encode(value.computeValue(const {})),
   };
+}
+
+/// A subscription to the events of a GraphQL subscription, whose [cancel] also
+/// waits for the event being resolved.
+class _EventSubscription<T> implements StreamSubscription<T> {
+  final StreamSubscription<T> _events;
+  final Future<void>? Function() _running;
+
+  _EventSubscription(this._events, this._running);
+
+  @override
+  Future<void> cancel() async {
+    try {
+      await _events.cancel();
+    } finally {
+      await _running();
+    }
+  }
+
+  @override
+  void onData(void Function(T data)? handleData) => _events.onData(handleData);
+
+  @override
+  void onError(Function? handleError) => _events.onError(handleError);
+
+  @override
+  void onDone(void Function()? handleDone) => _events.onDone(handleDone);
+
+  @override
+  void pause([Future<void>? resumeSignal]) => _events.pause(resumeSignal);
+
+  @override
+  void resume() => _events.resume();
+
+  @override
+  bool get isPaused => _events.isPaused;
+
+  @override
+  Future<E> asFuture<E>([E? futureValue]) => _events.asFuture(futureValue);
 }

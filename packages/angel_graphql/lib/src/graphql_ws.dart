@@ -104,10 +104,10 @@ RequestHandler graphQLWS(
         );
       },
     );
+    var run = _Runner(graphQL, req, res);
     try {
       var channel = IOWebSocketChannel(socket);
       var text = textChannel(channel);
-      var run = _Runner(graphQL, req, res);
 
       if (socket.protocol == graphQLTransportWSProtocol) {
         var server = _TransportWSServer(
@@ -130,7 +130,10 @@ RequestHandler graphQLWS(
         await server.done;
       }
     } finally {
-      // Runs its shutdown hooks, which is left to those that detach a response.
+      // Resolvers may still use what the shutdown hooks of the request release,
+      // which run when it is closed; that is left to those that detach a
+      // response.
+      await run.done();
       await req.close();
     }
   };
@@ -144,7 +147,54 @@ class _Runner {
 
   _Runner(this.graphQL, this.req, this.res);
 
+  /// What is running: operations, until their subscriptions are cancelled or
+  /// done, and `onConnect`.
+  final _running = <Future<void>>{};
+
+  /// Completes when nothing is running.
+  Future<void> done() async {
+    while (_running.isNotEmpty) {
+      await Future.wait([..._running]);
+    }
+  }
+
+  Future<T> _track<T>(Future<T> future) {
+    late Future<void> running;
+    running = future
+        .then<void>((_) {}, onError: (_) {})
+        .whenComplete(() => _running.remove(running));
+    _running.add(running);
+    return future;
+  }
+
+  /// [events], tracked until they are done, or their cancellation is.
+  Stream<T> _trackEvents<T>(Stream<T> events) {
+    var ended = Completer<void>();
+    _track(ended.future);
+    late StreamSubscription<T> subscription;
+    var controller = StreamController<T>(sync: true);
+    controller
+      ..onListen = () {
+        subscription = events.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+      }
+      ..onPause = (() => subscription.pause())
+      ..onResume = (() => subscription.resume())
+      // Also called once the events are done.
+      ..onCancel = () => subscription.cancel().whenComplete(ended.complete);
+    return controller.stream;
+  }
+
   Future<Object?> call(
+    String query,
+    Map<String, dynamic>? variables,
+    String? operationName,
+  ) => _track(_run(query, variables, operationName));
+
+  Future<Object?> _run(
     String query,
     Map<String, dynamic>? variables,
     String? operationName,
@@ -158,7 +208,7 @@ class _Runner {
         variableValues: variables ?? const {},
       );
       return result is Stream<Map<String, dynamic>>
-          ? eventsForClient(req, result)
+          ? _trackEvents(eventsForClient(req, result))
           : result;
     } on GraphQLException catch (e) {
       throw exceptionForClient(req, e);
@@ -172,7 +222,13 @@ class _Runner {
 
   /// Whether [onConnect] accepts the connection; what it throws is logged, but
   /// an [AngelHttpException] is given to the client.
-  Future<bool> connect(GraphQLWSConnectHandler? onConnect, Map? payload) async {
+  Future<bool> connect(GraphQLWSConnectHandler? onConnect, Map? payload) =>
+      _track(_connect(onConnect, payload));
+
+  Future<bool> _connect(
+    GraphQLWSConnectHandler? onConnect,
+    Map? payload,
+  ) async {
     if (onConnect == null) return true;
     try {
       return await onConnect(req, payload);

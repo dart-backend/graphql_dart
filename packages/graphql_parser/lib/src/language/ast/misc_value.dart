@@ -53,15 +53,8 @@ class ObjectValueContext extends InputValueContext<Map<String?, dynamic>> {
   Token get LBRACE => lBraceToken;
 
   @override
-  FileSpan get span {
-    var left = lBraceToken.span;
-
-    for (var field in fields) {
-      left = left!.expand(field.span);
-    }
-
-    return left!.expand(rBraceToken.span!);
-  }
+  // Not of what is in between, which would be walked at each level.
+  FileSpan get span => lBraceToken.span!.expand(rBraceToken.span!);
 
   @override
   Map<String, dynamic> computeValue(Map<String, dynamic> variables) {

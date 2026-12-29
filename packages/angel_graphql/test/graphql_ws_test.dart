@@ -50,10 +50,13 @@ void main() {
   late List<Object?> logged;
   late int opened;
   late Completer<void> released;
+  late Completer<void> started, finish;
 
   setUp(() async {
     opened = 0;
     released = Completer();
+    started = Completer();
+    finish = Completer();
     ticks = StreamController<int>.broadcast();
     var graphQL = GraphQL(
       graphQLSchema(
@@ -66,6 +69,15 @@ void main() {
               inputs: [GraphQLFieldInput('name', graphQLString)],
               resolve: (_, args) => 'Hello, ${args['name'] ?? 'world'}!',
             ),
+            field(
+              'slow',
+              graphQLString,
+              resolve: (_, _) async {
+                started.complete();
+                await finish.future;
+                return 'done';
+              },
+            ),
           ],
         ),
         subscriptionType: objectType(
@@ -75,6 +87,32 @@ void main() {
               'tick',
               graphQLInt,
               resolve: (_, _) => ticks.stream.map((n) => {'tick': n}),
+            ),
+            field(
+              'slow',
+              objectType(
+                'Slow',
+                fields: [
+                  field(
+                    'event',
+                    graphQLString,
+                    resolve: (_, _) async {
+                      started.complete();
+                      await finish.future;
+                      return 'done';
+                    },
+                  ),
+                ],
+              ),
+              resolve: (_, _) => ticks.stream.map((_) => {'slow': Object()}),
+            ),
+            field(
+              'cleans',
+              graphQLInt,
+              resolve: (_, _) => StreamController<Object?>(
+                onListen: started.complete,
+                onCancel: () => finish.future,
+              ).stream,
             ),
             field('fails', graphQLString, resolve: (_, _) => throw 'secret'),
             field(
@@ -125,7 +163,13 @@ void main() {
       '/ws',
       graphQLWS(
         graphQL,
-        onConnect: (req, payload) => payload?['token'] != 'bad',
+        onConnect: (req, payload) async {
+          if (payload?['token'] == 'slow') {
+            started.complete();
+            await finish.future;
+          }
+          return payload?['token'] != 'bad';
+        },
       ),
     );
     app.get(
@@ -324,6 +368,61 @@ void main() {
       await client.close();
       // Completing it twice would throw.
       await released.future.timeout(const Duration(seconds: 3));
+    });
+  }
+
+  for (var (protocol, start) in [
+    ('graphql-transport-ws', 'subscribe'),
+    ('graphql-ws', 'start'),
+  ]) {
+    for (var query in [
+      '{ slow }',
+      'subscription { slow { event } }',
+      'subscription { cleans }',
+      null,
+    ]) {
+      test('$protocol: the shutdown hooks wait for '
+          '${query ?? 'onConnect'}', () async {
+        var client = await connect([protocol]);
+        if (query == null) {
+          client.send({
+            'type': 'connection_init',
+            'payload': {'token': 'slow'},
+          });
+        } else {
+          client.send({'type': 'connection_init'});
+          expect((await client.next())['type'], 'connection_ack');
+          client.send({
+            'id': '1',
+            'type': start,
+            'payload': {'query': query},
+          });
+          if (query.contains('event')) await tick(1);
+        }
+        await started.future.timeout(const Duration(seconds: 3));
+        await client.close();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(released.isCompleted, isFalse);
+        finish.complete();
+        await released.future.timeout(const Duration(seconds: 3));
+      });
+    }
+
+    test('$protocol: the shutdown hooks do not wait for a subscription '
+        'without events', () async {
+      var client = await connect([protocol]);
+      client.send({'type': 'connection_init'});
+      expect((await client.next())['type'], 'connection_ack');
+      client.send({
+        'id': '1',
+        'type': start,
+        'payload': {'query': 'subscription { tick }'},
+      });
+      await tick(1);
+      await client.next();
+      await client.close();
+      await released.future.timeout(const Duration(seconds: 3));
+      expect(ticks.hasListener, isFalse);
     });
   }
 

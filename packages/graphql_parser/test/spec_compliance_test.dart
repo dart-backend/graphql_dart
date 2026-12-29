@@ -229,4 +229,59 @@ void main() {
       expect(parse('{a{b{c}}}').errors, hasLength(1));
     });
   });
+
+  group('the span of a node', () {
+    test('goes from its opening to its closing bracket', () {
+      const text = r'query ($v: [Int] = [1 , 2 ]) { a(o: { k: [ 1 ] }) { b } }';
+      var query =
+          Parser(scan(text)).parseDocument().definitions.single
+              as OperationDefinitionContext;
+      var definition = query.variableDefinitions!.variableDefinitions.single;
+      var field = query.selectionSet.selections.single.field!;
+      expect(definition.type.span.text, '[Int]');
+      expect(definition.defaultValue!.value.span!.text, '[1 , 2 ]');
+      expect(query.selectionSet.span!.text, text.substring(29));
+      expect(field.arguments.single.value.span!.text, '{ k: [ 1 ] }');
+      expect(field.span!.text, 'a(o: { k: [ 1 ] }) { b }');
+    });
+
+    // Its cost was that of its depth times its size.
+    var many = '1 ' * 50000;
+    for (var (name, document) in [
+      ('lists', (int n) => '{a(b: ${'[' * n}$many${']' * n})}'),
+      ('objects', (int n) => '{a(b: ${'{c: ' * n}[$many]${'}' * n})}'),
+      ('selection sets', (int n) => '${'{a' * n}{${'b ' * 50000}}${'}' * n}'),
+    ]) {
+      test('does not make deep documents slow: $name', () {
+        Duration time(int depth) {
+          var tokens = scan(document(depth));
+          var watch = Stopwatch()..start();
+          var parser = Parser(tokens);
+          var parsed = parser.parseDocument();
+          expect(parser.errors, isEmpty);
+          void visit(SelectionSetContext? set) {
+            if (set == null) return;
+            set.span;
+            for (var selection in set.selections) {
+              visit(selection.field?.selectionSet);
+            }
+          }
+
+          visit(
+            (parsed.definitions.single as OperationDefinitionContext)
+                .selectionSet,
+          );
+          return watch.elapsed;
+        }
+
+        time(1); // Warms up.
+        // The best of three, as other programs may be running.
+        Duration best(int depth) =>
+            [for (var i = 0; i < 3; i++) time(depth)]
+                .reduce((a, b) => a < b ? a : b);
+        var flat = best(1), deep = best(480);
+        expect(deep, lessThan(flat * 5 + const Duration(milliseconds: 100)));
+      });
+    }
+  });
 }

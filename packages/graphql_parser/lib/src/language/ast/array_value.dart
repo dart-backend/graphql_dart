@@ -23,13 +23,8 @@ class ListValueContext extends InputValueContext {
   Token get RBRACKET => rBracketToken;
 
   @override
-  FileSpan get span {
-    var out = values.fold<FileSpan?>(
-      lBracketToken.span,
-      (o, v) => o!.expand(v.span!),
-    )!;
-    return out.expand(rBracketToken.span!);
-  }
+  // Not of what is in between, which would be walked at each level.
+  FileSpan get span => lBracketToken.span!.expand(rBracketToken.span!);
 
   @override
   List computeValue(Map<String, dynamic> variables) {

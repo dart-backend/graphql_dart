@@ -14,6 +14,7 @@
 
 ### Fixes in 9.0.0
 
+* **Nesting:** Large lists, input objects and selection sets that are nested deep are read in the time of flat ones, where they could take seconds.
 * **Strings:** Strings of millions of characters are read, where they overflowed the stack.
 
 ## 8.0.0
