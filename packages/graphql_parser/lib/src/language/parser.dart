@@ -20,8 +20,38 @@ class Parser {
   /// The syntax errors found so far; empty if parsing succeeded.
   final List<SyntaxError> errors = <SyntaxError>[];
 
+  /// How deep selection sets, lists and input objects can be nested; more is a
+  /// syntax error, as it could overflow the stack.
+  final int maxDepth;
+
+  int _depth = 0;
+
+  /// The error of a document nested deeper than [maxDepth].
+  SyntaxError? _tooDeep;
+
   /// Creates a parser of [tokens].
-  Parser(this.tokens);
+  Parser(this.tokens, {this.maxDepth = 500});
+
+  /// Runs [parse], for what is nested within the token just consumed.
+  T? _nested<T>(T? Function() parse) {
+    if (_depth >= maxDepth) {
+      errors.add(
+        _tooDeep ??= SyntaxError(
+          'The document is nested more than $maxDepth levels deep.',
+          current?.span,
+        ),
+      );
+      // Nothing after it is parsed.
+      _index = tokens.length - 1;
+      return null;
+    }
+    _depth++;
+    try {
+      return parse();
+    } finally {
+      _depth--;
+    }
+  }
 
   /// The last token consumed, or `null` if there is none.
   Token? get current => _current;
@@ -80,6 +110,13 @@ class Parser {
     while (def != null) {
       defs.add(def);
       def = parseDefinition();
+    }
+
+    // Those of the levels around it only follow from it.
+    if (_tooDeep case var error?) {
+      errors
+        ..clear()
+        ..add(error);
     }
 
     // Report leftover tokens, unless a failed definition already explains them.
@@ -256,36 +293,36 @@ class Parser {
   ///
   /// An empty one is an error, but is returned, so that it is not also reported
   /// as missing.
-  SelectionSetContext? parseSelectionSet() {
-    if (next(TokenType.LBRACE) && current != null) {
-      var LBRACE = current!;
-      var selections = <SelectionContext>[];
-      var errorsBefore = errors.length;
-      var selection = parseSelection();
+  SelectionSetContext? parseSelectionSet() =>
+      next(TokenType.LBRACE) && current != null
+      ? _nested(() => _parseSelectionSetIn(current!))
+      : null;
 
-      while (selection != null) {
-        selections.add(selection);
-        selection = parseSelection();
-      }
+  SelectionSetContext? _parseSelectionSetIn(Token LBRACE) {
+    var selections = <SelectionContext>[];
+    var errorsBefore = errors.length;
+    var selection = parseSelection();
 
-      if (next(TokenType.RBRACE)) {
-        if (selections.isEmpty && errors.length == errorsBefore) {
-          errors.add(
-            SyntaxError('A selection set cannot be empty.', LBRACE.span),
-          );
-        }
-        return SelectionSetContext(LBRACE, current)
-          ..selections.addAll(selections);
-      } else {
+    while (selection != null) {
+      selections.add(selection);
+      selection = parseSelection();
+    }
+
+    if (next(TokenType.RBRACE)) {
+      if (selections.isEmpty && errors.length == errorsBefore) {
         errors.add(
-          SyntaxError(
-            'Missing "}" after selection set.',
-            selections.isEmpty ? LBRACE.span : selections.last.span,
-          ),
+          SyntaxError('A selection set cannot be empty.', LBRACE.span),
         );
-        return null;
       }
+      return SelectionSetContext(LBRACE, current)
+        ..selections.addAll(selections);
     } else {
+      errors.add(
+        SyntaxError(
+          'Missing "}" after selection set.',
+          selections.isEmpty ? LBRACE.span : selections.last.span,
+        ),
+      );
       return null;
     }
   }
@@ -417,22 +454,22 @@ class Parser {
   }
 
   /// Parses a list type, such as `[Int]`, or returns `null`.
-  ListTypeContext? parseListType() {
-    if (next(TokenType.LBRACKET) && current != null) {
-      var LBRACKET = current!;
-      var type = parseType();
-      if (type != null) {
-        if (next(TokenType.RBRACKET)) {
-          return ListTypeContext(LBRACKET, type, current!);
-        } else {
-          errors.add(SyntaxError('Missing "]" in list type.', type.span));
-          return null;
-        }
+  ListTypeContext? parseListType() =>
+      next(TokenType.LBRACKET) && current != null
+      ? _nested(() => _parseListTypeIn(current!))
+      : null;
+
+  ListTypeContext? _parseListTypeIn(Token LBRACKET) {
+    var type = parseType();
+    if (type != null) {
+      if (next(TokenType.RBRACKET)) {
+        return ListTypeContext(LBRACKET, type, current!);
       } else {
-        errors.add(SyntaxError('Missing type after "[".', LBRACKET.span));
+        errors.add(SyntaxError('Missing "]" in list type.', type.span));
         return null;
       }
     } else {
+      errors.add(SyntaxError('Missing type after "[".', LBRACKET.span));
       return null;
     }
   }
@@ -681,51 +718,51 @@ class Parser {
       nextName('null') && current != null ? NullValueContext(current!) : null;
 
   /// Parses a list, such as `[1, 2]`, or returns `null`.
-  ListValueContext? parseListValue() {
-    if (next(TokenType.LBRACKET) && current != null) {
-      var LBRACKET = current!;
-      var lastSpan = LBRACKET.span;
-      var values = <InputValueContext>[];
-      var value = parseInputValue();
+  ListValueContext? parseListValue() =>
+      next(TokenType.LBRACKET) && current != null
+      ? _nested(() => _parseListValueIn(current!))
+      : null;
 
-      while (value != null) {
-        lastSpan = value.span;
-        values.add(value);
-        value = parseInputValue();
-      }
+  ListValueContext? _parseListValueIn(Token LBRACKET) {
+    var lastSpan = LBRACKET.span;
+    var values = <InputValueContext>[];
+    var value = parseInputValue();
 
-      if (next(TokenType.RBRACKET) && current != null) {
-        return ListValueContext(LBRACKET, current!)..values.addAll(values);
-      } else {
-        errors.add(SyntaxError('Unterminated list literal.', lastSpan));
-        return null;
-      }
+    while (value != null) {
+      lastSpan = value.span;
+      values.add(value);
+      value = parseInputValue();
+    }
+
+    if (next(TokenType.RBRACKET) && current != null) {
+      return ListValueContext(LBRACKET, current!)..values.addAll(values);
     } else {
+      errors.add(SyntaxError('Unterminated list literal.', lastSpan));
       return null;
     }
   }
 
   /// Parses an input object, such as `{x: 1}`, or returns `null`.
-  ObjectValueContext? parseObjectValue() {
-    if (next(TokenType.LBRACE) && current != null) {
-      var LBRACE = current!;
-      var lastSpan = LBRACE.span;
-      var fields = <ObjectFieldContext>[];
-      var field = parseObjectField();
+  ObjectValueContext? parseObjectValue() =>
+      next(TokenType.LBRACE) && current != null
+      ? _nested(() => _parseObjectValueIn(current!))
+      : null;
 
-      while (field != null) {
-        fields.add(field);
-        lastSpan = field.span;
-        field = parseObjectField();
-      }
+  ObjectValueContext? _parseObjectValueIn(Token LBRACE) {
+    var lastSpan = LBRACE.span;
+    var fields = <ObjectFieldContext>[];
+    var field = parseObjectField();
 
-      if (next(TokenType.RBRACE) && current != null) {
-        return ObjectValueContext(LBRACE, fields, current!);
-      } else {
-        errors.add(SyntaxError('Unterminated object literal.', lastSpan));
-        return null;
-      }
+    while (field != null) {
+      fields.add(field);
+      lastSpan = field.span;
+      field = parseObjectField();
+    }
+
+    if (next(TokenType.RBRACE) && current != null) {
+      return ObjectValueContext(LBRACE, fields, current!);
     } else {
+      errors.add(SyntaxError('Unterminated object literal.', lastSpan));
       return null;
     }
   }

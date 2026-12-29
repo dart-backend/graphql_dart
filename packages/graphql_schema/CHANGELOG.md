@@ -7,6 +7,7 @@
 * **Breaking:** `GraphExceptionErrorLocation` counts lines and columns from 1, as the specification does, instead of 0.
 * **Breaking:** `GraphQLException.toJson` returns a `Map<String, dynamic>`, as it can also have `data`.
 * **Breaking:** An `Int` has 32 bits, as in the specification: larger values are errors, as input and as output. For those, such as times in milliseconds, use `graphQLFloat`, or a type of your own such as `GraphQLNumType<int>('Long')`.
+* **Breaking:** A list can have `null` items unless their type is non-null, also in input objects, as in the specification. A resolver then gets a `List<int?>` for `listOf(graphQLInt)`, where the request failed. Use `listOf(graphQLInt.nonNullable())` to reject them.
 
 ### New in 9.0.0
 
@@ -15,6 +16,7 @@
 * `GraphQLObjectType` and `objectType` have `isTypeOf`, which tells the types of a union or interface apart when resolvers return model objects. Use `instanceOf<Dog>()` for it, which also tells a subclass from its superclass.
 * `GraphQLObjectType` and `objectType` have `lazyFields`, for types that refer to themselves or to each other, also as input types.
 * `GraphQLEnumType` and `enumTypeFromStrings` have `inDeclarationOrder`, for resolvers that return the index of an enum of strings.
+* `GraphQLListType.holding` gives the type that reads a list with `null` items.
 * `GraphQLException` has `data` and `hasData`, for an operation of which some fields failed.
 * `GraphQLExceptionError` has the `path` of the field that failed, and the `originalError` and `stackTrace` of what its resolver threw.
 

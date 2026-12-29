@@ -89,7 +89,7 @@ To set the type of a field yourself, give the name of a top-level `GraphQLType` 
 
 ## Documentation and deprecation
 
-A field's description comes from its doc comment, or from `@GraphQLDocumentation(description: ...)`, and a class's likewise. `@Deprecated('...')` marks a field deprecated, with its message as the reason.
+A field's description comes from its doc comment, or from `@GraphQLDocumentation(description: ...)`, and those of a class, an enum or an enum value likewise. `@Deprecated('...')` marks a field or enum value deprecated, with its message as the reason.
 
 ## Fields left out
 

@@ -82,7 +82,7 @@ Call `nonNullable()` on a type to make it non-null, and use `listOf` for lists:
 final scores = listOf(graphQLInt.nonNullable()).nonNullable();
 ```
 
-A list item may be `null` only if the item type is nullable, and the Dart list type can hold `null`: `listOf(graphQLString)` is a list of non-nullable Dart `String`s, while `listOf<dynamic, dynamic>(graphQLString)` accepts `null` items.
+A list item may be `null` unless its type is non-null. So for an argument of `listOf(graphQLInt)`, a resolver gets a `List<int>`, but a `List<int?>` if a client sends `[1, null]`: read it as a `List<int?>`, or make the items `nonNullable()`. If you call `validate` yourself, `listOf(graphQLInt)` rejects `null` items, as its Dart type cannot hold them; use the type that `GraphQLListType.holding(type, value)` gives for the value.
 
 ## Arguments and resolvers
 

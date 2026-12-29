@@ -332,10 +332,11 @@ class GraphQLObjectType
 
         // Only resolver output is validated against an object type, so a value
         // may be a Dart value (such as an enum's) to convert first.
-        var result = field.type.validate(
-          k.toString(),
-          _convertOutput(field.type, v),
-        );
+        var output = _convertOutput(field.type, v);
+        var result = GraphQLListType.holding(
+          field.type,
+          output,
+        ).validate(k.toString(), output);
 
         if (!result.successful) {
           errors.addAll(result.errors.map((s) => '$key: $s'));
@@ -645,7 +646,10 @@ class GraphQLInputObjectType
           continue;
         }
 
-        var result = field.type.validate(k.toString(), v);
+        var result = GraphQLListType.holding(
+          field.type,
+          v,
+        ).validate(k.toString(), v);
 
         if (!result.successful) {
           errors.addAll(result.errors.map((s) => '$key: $s'));
@@ -684,7 +688,10 @@ class GraphQLInputObjectType
         throw UnsupportedError('Unexpected field "$k" encountered in map.');
       }
       var v = serialized[k];
-      return out..[k.toString()] = v == null ? null : field.type.deserialize(v);
+      return out
+        ..[k.toString()] = v == null
+            ? null
+            : GraphQLListType.holding(field.type, v).deserialize(v);
     });
   }
 

@@ -48,8 +48,12 @@ void main() {
   late Uri uri;
   late StreamController<int> ticks;
   late List<Object?> logged;
+  late int opened;
+  late Completer<void> released;
 
   setUp(() async {
+    opened = 0;
+    released = Completer();
     ticks = StreamController<int>.broadcast();
     var graphQL = GraphQL(
       graphQLSchema(
@@ -112,6 +116,11 @@ void main() {
     var logger = Logger.detached('test')
       ..onRecord.listen((record) => logged.add(record.error));
     var app = Angel(logger: logger);
+    app.fallback((req, res) {
+      opened++;
+      req.shutdownHooks.add(released.complete);
+      return true;
+    });
     app.get(
       '/ws',
       graphQLWS(
@@ -304,6 +313,19 @@ void main() {
       expect(await client.closed(), isNotNull);
     });
   });
+
+  for (var protocol in ['graphql-transport-ws', 'graphql-ws']) {
+    test('$protocol: runs the shutdown hooks once it is closed', () async {
+      var client = await connect([protocol]);
+      client.send({'type': 'connection_init'});
+      expect((await client.next())['type'], 'connection_ack');
+      expect(opened, 1);
+      expect(released.isCompleted, isFalse);
+      await client.close();
+      // Completing it twice would throw.
+      await released.future.timeout(const Duration(seconds: 3));
+    });
+  }
 
   test('graphql-ws: connection_terminate closes the WebSocket', () async {
     var client = await connect(['graphql-ws']);

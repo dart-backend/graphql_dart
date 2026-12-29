@@ -5,6 +5,7 @@
 ### Breaking changes in 9.0.0
 
 * **Breaking:** An empty selection set `{ }`, argument list `()` or list of variable definitions `()` is a syntax error, as in the specification.
+* **Breaking:** So is a document with selection sets, lists or input objects nested more than 500 levels deep, which could overflow the stack. Set the new `maxDepth` of `Parser` for another limit.
 
 ### New in 9.0.0
 

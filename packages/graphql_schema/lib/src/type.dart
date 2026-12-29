@@ -55,6 +55,41 @@ class GraphQLListType<Value, Serialized>
   /// Creates a list type of [ofType] items.
   GraphQLListType(this.ofType);
 
+  /// [type], or if [value] has null items that [type] allows, but whose Dart
+  /// type cannot hold them, that type with nullable items.
+  ///
+  /// `listOf(graphQLInt)` is `[Int]` in GraphQL, which allows null items, but
+  /// reads a `List<int>`. For `[1, null]`, this gives a type that reads a
+  /// `List<int?>`. The server uses it for the values of requests and resolvers.
+  static GraphQLType holding(GraphQLType type, Object? value) =>
+      _hasNullItem(type, value) ? _withNullItems(type) : type;
+
+  static bool _hasNullItem(GraphQLType type, Object? value) => switch (type) {
+    GraphQLNonNullableType(:var ofType) => _hasNullItem(ofType, value),
+    GraphQLListType(:var ofType) =>
+      value is Iterable &&
+          value.any(
+            (v) => v == null
+                ? ofType is! GraphQLNonNullableType
+                : _hasNullItem(ofType, v),
+          ),
+    _ => false,
+  };
+
+  static GraphQLType _withNullItems(GraphQLType type) {
+    if (type is GraphQLNonNullableType) {
+      return _withNullItems(type.ofType).nonNullable();
+    }
+    if (type is! GraphQLListType) return type;
+    var inner = _withNullItems(type.ofType);
+    // Made by the types themselves, which know their Dart types.
+    var list = inner.list();
+    return inner is GraphQLNonNullableType ? list : list._nullableItems();
+  }
+
+  GraphQLListType<Value?, Serialized?> _nullableItems() =>
+      GraphQLListType<Value?, Serialized?>(ofType);
+
   /// Whether a null item is allowed, and a list of [T] can hold it.
   ///
   /// `listOf(graphQLString)` (a list of non-nullable Dart `String`s) cannot,

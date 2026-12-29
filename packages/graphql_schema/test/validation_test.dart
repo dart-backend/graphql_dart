@@ -283,6 +283,70 @@ void main() {
       ]);
     });
 
+    test('are accepted by a type that holds them', () {
+      List<Object?> read(GraphQLType type, List<Object?> value) {
+        var holding = GraphQLListType.holding(type, value);
+        var result = holding.validate('x', value);
+        expect(result.errors, isEmpty);
+        return holding.deserialize(result.value) as List<Object?>;
+      }
+
+      expect(read(listOf(graphQLInt), [1, null]), isA<List<int?>>());
+      expect(read(listOf(graphQLInt), [1, null]), [1, null]);
+      expect(read(listOf(graphQLInt), [1]), isA<List<int>>());
+      expect(read(listOf(graphQLInt).nonNullable(), [null]), [null]);
+      expect(
+        read(listOf(listOf(graphQLInt)), [
+          [1, null],
+          null,
+        ]),
+        [
+          [1, null],
+          null,
+        ],
+      );
+      expect(
+        read(listOf(listOf(graphQLInt).nonNullable()), [
+          [1, null],
+        ]),
+        isA<List<List<int?>>>(),
+      );
+      for (var value in [
+        [null],
+        [
+          [1, null],
+          null,
+        ],
+      ]) {
+        var type = listOf(listOf(graphQLInt).nonNullable());
+        expect(
+          GraphQLListType.holding(type, value).validate('x', value).successful,
+          isFalse,
+        );
+      }
+    });
+
+    test('are accepted within input objects', () {
+      var input = inputObjectType(
+        'I',
+        inputFields: [
+          inputField('a', listOf(graphQLInt)),
+          inputField('b', listOf(graphQLInt.nonNullable())),
+        ],
+      );
+      var result = input.validate('i', {
+        'a': [1, null],
+      });
+      expect(result.errors, isEmpty);
+      expect(input.deserialize(result.value!)['a'], [1, null]);
+      expect(
+        input.validate('i', {
+          'b': [1, null],
+        }).successful,
+        isFalse,
+      );
+    });
+
     test('are rejected for a non-null item type', () {
       expect(
         listOf<dynamic, dynamic>(graphQLString.nonNullable())
@@ -525,21 +589,29 @@ void main() {
       ]);
     });
 
-    test(
-      'only the null item is reported for a list of non-nullable values',
-      () {
-        var palette = objectType(
-          'Palette',
-          fields: [field('colors', listOf(color))],
-        );
-        expect(
-          palette.validate('x', {
-            'colors': [1, null],
-          }).errors,
-          ['x: Expected "colors" at index 1 to be a non-null value.'],
-        );
-      },
-    );
+    test('only the null item is reported for a list of non-null items', () {
+      var palette = objectType(
+        'Palette',
+        fields: [
+          field('colors', listOf(color.nonNullable())),
+          field('all', listOf(color)),
+        ],
+      );
+      expect(
+        palette.validate('x', {
+          'all': [1, null],
+        }).value,
+        {
+          'all': ['RED', null],
+        },
+      );
+      expect(
+        palette.validate('x', {
+          'colors': [1, null],
+        }).errors,
+        ['x: Expected "colors" at index 1 to be a non-null value.'],
+      );
+    });
 
     test('serialize rejects a null item for a non-null item type', () {
       expect(

@@ -206,26 +206,50 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
     }
   }
 
+  /// Adds the reason of the `@Deprecated` of [element], if it has one.
+  void _applyDeprecation(Map<String, Expression> named, Element element) {
+    var annotation = TypeChecker.typeNamed(Deprecated)
+        .firstAnnotationOf(element);
+    if (annotation == null) return;
+    var dep = ConstantReader(annotation);
+    named['deprecationReason'] = literalString2(
+      dep.peek('message')?.stringValue ??
+          dep.peek('expires')?.stringValue ??
+          'Expires: ${deprecated.message}.',
+    );
+  }
+
   Library _buildEnumSchemaLibrary(EnumElement clazz, ConstantReader ann) {
     return Library((b) {
       // Generate a top-level xGraphQLType object
       b.body.add(
         Field((b) {
-          // enumTypeFromStrings(String name, List<String> values,
-          //     {String description, bool inDeclarationOrder})
-          var args = <Expression>[literalString2(clazz.displayName)];
-          var values = clazz.firstFragment.fields
-              .where((f) => f.element.isEnumConstant)
-              .map((f) => f.name);
+          var values = [
+            for (var constant in clazz.fields)
+              if (constant.isEnumConstant)
+                (name: constant.displayName, named: _enumValueArgs(constant)),
+          ];
+          // A list of names will do if there is nothing else to tell of them.
+          var plain = values.every((v) => v.named.isEmpty);
           var named = <String, Expression>{};
 
           _applyDescription(named, clazz, clazz.documentationComment);
           // So that toJson() of a model, which holds an index, can be returned.
           named['inDeclarationOrder'] = literalTrue;
 
-          args.add(
-            literalConstList(values.map<Expression>(literalString2).toList()),
-          );
+          var args = [
+            literalString2(clazz.displayName),
+            if (plain)
+              literalConstList([for (var v in values) literalString2(v.name)])
+            else
+              literalList([
+                for (var v in values)
+                  refer('GraphQLEnumValue').call([
+                    literalString2(v.name),
+                    literalString2(v.name),
+                  ], v.named),
+              ]),
+          ];
 
           b
             ..name = '${ReCase(clazz.displayName).camelCase}GraphQLType'
@@ -236,10 +260,20 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
                 ..types.add(refer('String')),
             )
             ..modifier = FieldModifier.final$
-            ..assignment = refer('enumTypeFromStrings').call(args, named).code;
+            ..assignment = refer(
+              plain ? 'enumTypeFromStrings' : 'GraphQLEnumType<String>',
+            ).call(args, named).code;
         }),
       );
     });
+  }
+
+  /// The description and deprecation of an enum's [constant].
+  Map<String, Expression> _enumValueArgs(FieldElement constant) {
+    var named = <String, Expression>{};
+    _applyDescription(named, constant, constant.documentationComment);
+    _applyDeprecation(named, constant);
+    return named;
   }
 
   Library _buildClassSchemaLibrary(
@@ -327,19 +361,10 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
             );
 
             // Check if it is deprecated.
-            var depAnn = TypeChecker.typeNamed(Deprecated).firstAnnotationOf(
+            _applyDeprecation(
+              named,
               annotatedWith(TypeChecker.typeNamed(Deprecated)),
             );
-
-            if (depAnn != null) {
-              var dep = ConstantReader(depAnn);
-              var reason =
-                  dep.peek('message')?.stringValue ??
-                  dep.peek('expires')?.stringValue ??
-                  'Expires: ${deprecated.message}.';
-
-              named['deprecationReason'] = literalString2(reason);
-            }
 
             // Description finder...
             var docEl = annotatedWith(_graphQLDoc);

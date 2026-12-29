@@ -104,29 +104,34 @@ RequestHandler graphQLWS(
         );
       },
     );
-    var channel = IOWebSocketChannel(socket);
-    var text = textChannel(channel);
-    var run = _Runner(graphQL, req, res);
+    try {
+      var channel = IOWebSocketChannel(socket);
+      var text = textChannel(channel);
+      var run = _Runner(graphQL, req, res);
 
-    if (socket.protocol == graphQLTransportWSProtocol) {
-      var server = _TransportWSServer(
-        text,
-        run,
-        onConnect,
-        close: (code, reason) => channel.sink.close(code, reason),
-        connectionInitWaitTimeout: connectionInitWaitTimeout,
-        keepAliveInterval: keepAliveInterval,
-      );
-      await server.done;
-    } else {
-      var server = _LegacyServer(
-        stw.RemoteClient(text),
-        run,
-        onConnect,
-        keepAliveInterval: keepAliveInterval,
-        connectionInitWaitTimeout: connectionInitWaitTimeout,
-      );
-      await server.done;
+      if (socket.protocol == graphQLTransportWSProtocol) {
+        var server = _TransportWSServer(
+          text,
+          run,
+          onConnect,
+          close: (code, reason) => channel.sink.close(code, reason),
+          connectionInitWaitTimeout: connectionInitWaitTimeout,
+          keepAliveInterval: keepAliveInterval,
+        );
+        await server.done;
+      } else {
+        var server = _LegacyServer(
+          stw.RemoteClient(text),
+          run,
+          onConnect,
+          keepAliveInterval: keepAliveInterval,
+          connectionInitWaitTimeout: connectionInitWaitTimeout,
+        );
+        await server.done;
+      }
+    } finally {
+      // Runs its shutdown hooks, which is left to those that detach a response.
+      await req.close();
     }
   };
 }

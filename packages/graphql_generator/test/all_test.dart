@@ -249,6 +249,33 @@ enum Color { red, green }
     expect(await compileErrors(source), isEmpty);
   }, timeout: timeout);
 
+  test('documents and deprecates enum values', () async {
+    const source = r'''
+@graphQLClass
+enum Status {
+  /// In $use.
+  active,
+
+  @Deprecated('Use active')
+  old,
+
+  @GraphQLDocumentation(description: 'Nobody knows.')
+  unknown,
+  plain;
+
+  static const Status first = active;
+}
+''';
+    var code = await generate(source);
+    expect(code, contains(r"description: 'In \$use.'"));
+    expect(code, contains("deprecationReason: 'Use active'"));
+    expect(code, contains("description: 'Nobody knows.'"));
+    expect(code, contains("GraphQLEnumValue('plain', 'plain')"));
+    expect(code, contains('inDeclarationOrder: true'));
+    expect(code, isNot(contains("'first'")));
+    expect(await compileErrors(source), isEmpty);
+  }, timeout: timeout);
+
   test('takes the type that the type callback returns', () async {
     const source = '''
 GraphQLType jsonType() => graphQLString;

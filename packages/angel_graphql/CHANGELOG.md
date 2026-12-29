@@ -6,6 +6,7 @@
 
 * **Breaking:** Responses follow `graphql_server2` 9.1.0: invalid requests, such as those with unknown fields or arguments, are errors, a field that fails leaves the `data` of the others, and locations count from 1. See its change log.
 * **Breaking:** Clients get "Internal server error" for what a resolver throws, unless it is a `GraphQLException` or `AngelHttpException`. The original is logged, now also by `graphQLWS`. Set `showInternalErrors` of `GraphQL` during development to give it to clients.
+* **Breaking:** `graphQLHttp` answers a malformed request, such as one without a `query` or of another content type, with status 400, where it was 200. A GraphQL error still has status 200.
 
 ### New in 10.1.0
 
@@ -22,6 +23,7 @@
 * **Security:** `graphQLHttp` answers a subscription with status 400 if it has no `onSubscription`. It ran the resolver before, and never cancelled its stream.
 * **Security:** With the older WebSocket protocol, `graphQLWS` closes a connection that `onConnect` rejects, or that sends no `connection_init` within `connectionInitWaitTimeout`.
 * **Security:** An `application/graphql` body larger than Angel's `maxBodySize` is answered with status 413, where it was read whole. One that is not UTF-8 gets status 400.
+* **WebSockets:** `graphQLWS` runs the `shutdownHooks` of the request once its WebSocket is closed, where they never ran and what they release leaked.
 * **Services:** With a custom `idField`, the id is no longer also part of the service's query.
 * **Services:** `resolveViaServiceIndex` and `resolveViaServiceFindOne` pass on the arguments `id` and `data` in the query, where they were ignored.
 * **Requests:** An `operationName` that is `null` or empty, as some clients send, is accepted.

@@ -711,6 +711,7 @@ class GraphQL {
     var location = _locationOf(source.span!);
     var message =
         'Type coercion error for value of argument "$name" of $owner.';
+    type = GraphQLListType.holding(type, input);
     try {
       var validation = type.validate(name, input);
       if (validation.successful) return type.deserialize(validation.value);
@@ -863,15 +864,34 @@ class GraphQL {
   }
 
   /// Throws if a fragment of [document] spreads itself, directly or through
-  /// others: on data that refers back to itself, it would never end.
+  /// others: on data that refers back to itself, it would never end. So does
+  /// one nested deeper than [_maxDepth] with its fragments, which could overflow
+  /// the stack.
   void _checkFragmentCycles(DocumentContext document) {
     var fragments = _fragmentsOf(document);
-    var open = <String?>{}, checked = <String?>{};
+    var open = <String?>{};
+    // How deep each fragment checked is nested.
+    var checked = <String?, int>{};
 
-    void check(SelectionSetContext? selectionSet) {
-      for (var selection in selectionSet?.selections ?? const []) {
-        check(selection.field?.selectionSet);
-        check(selection.inlineFragment?.selectionSet);
+    // How deep [selectionSet], within [depth] others, is nested.
+    int check(SelectionSetContext? selectionSet, int depth) {
+      if (selectionSet == null) return 0;
+      void checkDepth(int depth, FileSpan? span) {
+        if (depth <= _maxDepth) return;
+        throw GraphQLException.fromSourceSpan(
+          'The document is nested more than $_maxDepth levels deep.',
+          span!,
+        );
+      }
+
+      checkDepth(depth + 1, selectionSet.span);
+      var inner = 0;
+      for (var selection in selectionSet.selections) {
+        inner = max(inner, check(selection.field?.selectionSet, depth + 1));
+        inner = max(
+          inner,
+          check(selection.inlineFragment?.selectionSet, depth + 1),
+        );
 
         var spread = selection.fragmentSpread;
         var fragment = fragments[spread?.name];
@@ -883,21 +903,43 @@ class GraphQL {
             spread.span!,
           );
         }
-        if (checked.contains(name)) continue;
-        open.add(name);
-        check(fragment.selectionSet);
-        open.remove(name);
-        checked.add(name);
+        var levels = checked[name];
+        if (levels == null) {
+          open.add(name);
+          levels = checked[name] = check(fragment.selectionSet, depth + 1);
+          open.remove(name);
+        }
+        checkDepth(depth + 1 + levels, spread.span);
+        inner = max(inner, levels);
       }
+      return inner + 1;
     }
 
-    for (var name in fragments.keys) {
-      if (checked.contains(name)) continue;
+    for (var MapEntry(key: name, value: fragment) in fragments.entries) {
+      if (checked.containsKey(name)) continue;
       open.add(name);
-      check(fragments[name]!.selectionSet);
+      checked[name] = check(fragment.selectionSet, 0);
       open.remove(name);
-      checked.add(name);
     }
+    for (var definition in document.definitions) {
+      if (definition is OperationDefinitionContext) {
+        check(definition.selectionSet, 0);
+      }
+    }
+  }
+
+  /// How deep requests can be nested: the limit of the [Parser].
+  static const _maxDepth = 500;
+
+  /// Whether lists and objects are nested more than [levels] deep in [value].
+  static bool _isDeeperThan(int levels, Object? value) {
+    var items = switch (value) {
+      Map() => value.values,
+      List() => value,
+      _ => null,
+    };
+    if (items == null) return false;
+    return levels == 0 || items.any((v) => _isDeeperThan(levels - 1, v));
   }
 
   /// The operation to run: [operationName], or the only one of [document].
@@ -992,6 +1034,13 @@ class GraphQL {
   /// Validates [value], which is not `null`, against the type of [definition],
   /// and converts it to a Dart value.
   dynamic _coerceVariable(VariableDefinitionContext definition, Object value) {
+    if (_isDeeperThan(_maxDepth, value)) {
+      throw GraphQLException.fromSourceSpan(
+        'The value of variable "${definition.variable.name}" is nested more '
+        'than $_maxDepth levels deep.',
+        definition.span,
+      );
+    }
     var type = convertType(definition.type);
     var validation = type.validate(definition.variable.name, value);
     if (!validation.successful) {
@@ -1557,10 +1606,10 @@ class GraphQL {
           }
           // The variable was only validated as the built-in type.
           if (_isRestricted(argumentType)) {
-            final validation = argumentType.validate(
-              argumentName,
+            final validation = GraphQLListType.holding(
+              argumentType,
               variableValue,
-            );
+            ).validate(argumentName, variableValue);
             if (!validation.successful) {
               throw _errorsAt(
                 validation.errors,
@@ -1630,13 +1679,13 @@ class GraphQL {
   /// The [value] of a variable for the argument [name] of [type].
   ///
   /// A list is converted from the variable's [input] by [type], so that it has
-  /// its Dart type, such as `List<String>`, as a literal does.
+  /// its Dart type, such as `List<String>`, or `List<String?>` if it has null
+  /// items, as a literal does.
   Object? _listOf(GraphQLType type, String name, Object? input, Object? value) {
     if (type is GraphQLNonNullableType) type = type.ofType;
     if (type is! GraphQLListType || input == null) return value;
+    type = GraphQLListType.holding(type, input);
     var validation = type.validate(name, input);
-    // The variable is valid, but may have a null item that a list of this Dart
-    // type cannot hold: resolvers get the list as it is.
     return validation.successful ? type.deserialize(validation.value!) : value;
   }
 
@@ -1886,6 +1935,14 @@ class GraphQL {
     if (types.isEmpty) {
       types.addAll(possibleTypes.where((t) => _fits(t, fieldName!, fields)));
     }
+    // It may also lack non-null fields that have a resolver, which is called.
+    if (types.isEmpty) {
+      types.addAll(
+        possibleTypes.where(
+          (t) => _fits(t, fieldName!, fields, withoutResolved: true),
+        ),
+      );
+    }
 
     if (types.isNotEmpty) {
       if (types.length == 1) {
@@ -1908,15 +1965,23 @@ class GraphQL {
 
   /// Whether [fields], the value of [fieldName], are those of [type], without
   /// looking into the objects among them.
+  ///
+  /// With [withoutResolved], they can lack those that have a resolver.
   bool _fits(
     GraphQLObjectType type,
     String fieldName,
-    Map<String, dynamic> fields,
-  ) {
+    Map<String, dynamic> fields, {
+    bool withoutResolved = false,
+  }) {
     if (type.isInterface) return false;
     var plain = GraphQLObjectType(type.name, null);
     var plainFields = {...fields};
     for (var field in type.fields) {
+      if (withoutResolved &&
+          field.resolve != null &&
+          !fields.containsKey(field.name)) {
+        continue;
+      }
       var inner = _innermost(field.type);
       if (inner is! GraphQLObjectType && inner is! GraphQLUnionType) {
         plain.fields.add(field);

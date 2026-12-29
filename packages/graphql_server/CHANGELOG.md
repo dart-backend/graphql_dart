@@ -14,6 +14,8 @@
 * **Breaking:** An `Int` of more than 32 bits is an error, with `graphql_schema2` 9.0.0.
 * **Breaking:** A request that selects more than 50,000 fields, counting those of a fragment each time it is used, is rejected. Set the new `maxFields` of `GraphQL` for another limit.
 * **Breaking:** So is an introspection request that nests a list such as `fields` or `interfaces` within another, or selects more than 500 fields. Those of tools such as GraphiQL do not.
+* **Breaking:** So is one nested more than 500 levels deep, with its fragments, and a variable whose value is.
+* **Breaking:** A list argument can have `null` items unless their type is non-null, where only variables could have them. Its resolver then gets a `List<int?>` for `listOf(graphQLInt)`.
 * **Breaking:** The resolver of a field is called if its parent is a `Map` without that key, where the field was `null`. **Run `graphql_generator2` 9.0.0 again**, as resolvers it generated before fail for a `Map`.
 * **Breaking:** `__typename` is an error for a `Map` that fits several types of an interface, where it was the name of the interface. Give the `Map` a `__typename`.
 * **Breaking:** `visitedFragments` of `GraphQL.collectFields` is a `Set`, for subclasses that override it.
@@ -61,6 +63,7 @@
 * **`@jsonpath`:** A variable whose path ends at a `null` no longer takes the value of another field.
 * **`@jsonpath`:** `@skip` and `@include` are errors if their variable has no value, where they were ignored.
 * **`@jsonpath`:** A path can go through a non-null object field.
+* **Unions and interfaces:** A `Map` can lack a non-null field that has a resolver, and its lists can have `null` items, as for an object type.
 * **Unions and interfaces:** A `Map` can hold model objects, and other `Map`s with a `__typename`.
 * **Unions and interfaces:** A `Map` that fits several types of a union can name its type as `__typename`. Without it, the error says so.
 * **Variables:** A list given as a variable has the Dart type of its argument, such as `List<String>`, as a literal has.

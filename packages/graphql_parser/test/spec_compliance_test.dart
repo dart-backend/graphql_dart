@@ -197,4 +197,36 @@ void main() {
     expect(parser.parseFragmentSpread(), isNull);
     expect(parser.current, same(before));
   });
+
+  group('a document nested too deep', () {
+    const message = 'The document is nested more than 500 levels deep.';
+    var documents = {
+      'selection sets': (int n) => '${'{a' * n}${'}' * n}',
+      'fragments': (int n) => '{${'...{' * (n - 1)}a${'}' * (n - 1)}}',
+      'lists': (int n) => '{a(b: ${'[' * (n - 1)}${']' * (n - 1)})}',
+      'objects': (int n) => '{a(b: ${'{c: ' * (n - 1)}1${'}' * (n - 1)})}',
+      'types': (int n) => 'query(\$a: ${'[' * n}Int${']' * n}) {a}',
+    };
+    for (var MapEntry(key: name, value: document) in documents.entries) {
+      test('is a single error: $name', () {
+        for (var n in [501, 20000]) {
+          var parser = Parser(scan(document(n)))..parseDocument();
+          expect(parser.errors.map((e) => e.message), [message], reason: '$n');
+          expect(parser.errors.single.span, isNotNull);
+        }
+      });
+
+      test('can have as many levels as the limit: $name', () {
+        var parser = Parser(scan(document(500)))..parseDocument();
+        expect(parser.errors, isEmpty);
+      });
+    }
+
+    test('has the limit of maxDepth', () {
+      Parser parse(String text) =>
+          Parser(scan(text), maxDepth: 2)..parseDocument();
+      expect(parse('{a{b} c{d}}').errors, isEmpty);
+      expect(parse('{a{b{c}}}').errors, hasLength(1));
+    });
+  });
 }

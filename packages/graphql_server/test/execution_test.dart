@@ -859,4 +859,248 @@ void main() {
       );
     });
   });
+
+  group('a Map of a union or interface', () {
+    var loud = field(
+      'loud',
+      graphQLString.nonNullable(),
+      resolve: (_, _) => 'WOOF',
+    );
+    var dog = objectType('Dog', fields: [field('name', graphQLString), loud]);
+    var cat = objectType(
+      'Cat',
+      fields: [
+        field('tags', listOf(graphQLString)),
+        field('lives', graphQLInt.nonNullable()),
+      ],
+    );
+    Future<Object?> pet(Map<String, Object?> value, [GraphQLType? type]) =>
+        GraphQL(
+          graphQLSchema(
+            queryType: objectType(
+              'Query',
+              fields: [
+                field(
+                  'pet',
+                  type ?? GraphQLUnionType('Pet', [dog, cat]),
+                  resolve: (_, _) => value,
+                ),
+              ],
+            ),
+          ),
+        ).parseAndExecute(
+          type == null
+              ? '{ pet { __typename ... on Dog { name loud } '
+                    '... on Cat { tags } } }'
+              : '{ pet { __typename ... on Dog { name loud } } }',
+        );
+
+    test('can lack a non-null field that has a resolver', () async {
+      const result = {
+        'pet': {'__typename': 'Dog', 'name': 'Rex', 'loud': 'WOOF'},
+      };
+      expect(await pet({'name': 'Rex'}), result);
+      var animal = objectType(
+        'Animal',
+        isInterface: true,
+        fields: [field('name', graphQLString)],
+      );
+      var terrier = objectType(
+        'Dog',
+        fields: [field('name', graphQLString), loud],
+        interfaces: [animal],
+      );
+      expect(terrier.interfaces, [animal]);
+      expect(await pet({'name': 'Rex'}, animal), result);
+    });
+
+    test('cannot lack one without a resolver, or have it as null', () async {
+      for (var value in [
+        {
+          'tags': ['a'],
+        },
+        {'name': 'Rex', 'loud': null},
+      ]) {
+        await expectLater(
+          pet(value),
+          throwsA(isA<GraphQLException>()),
+          reason: '$value',
+        );
+      }
+    });
+
+    test('is of the type that has all its fields, if there is one', () async {
+      var puppy = objectType('Puppy', fields: [field('name', graphQLString)]);
+      expect(
+        await pet({'name': 'Rex'}, GraphQLUnionType('Pet', [dog, puppy])),
+        {
+          'pet': {'__typename': 'Puppy'},
+        },
+      );
+    });
+
+    test('can have null items in its lists', () async {
+      expect(
+        await pet({
+          'tags': ['a', null],
+          'lives': 9,
+        }),
+        {
+          'pet': {
+            '__typename': 'Cat',
+            'tags': ['a', null],
+          },
+        },
+      );
+    });
+  });
+
+  test('null list items are read alike however they are sent', () async {
+    Object? got;
+    var input = inputObjectType(
+      'In',
+      inputFields: [inputField('l', listOf(graphQLInt))],
+    );
+    GraphQLObjectField echo(String name, GraphQLType type) => field(
+      name,
+      graphQLBoolean,
+      inputs: [GraphQLFieldInput('v', type)],
+      resolve: (_, args) {
+        got = args['v'];
+        return true;
+      },
+    );
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            echo('all', listOf(graphQLInt)),
+            echo('some', listOf(graphQLInt.nonNullable())),
+            echo('positive', listOf(graphQLPositiveInt)),
+            echo('object', input),
+          ],
+        ),
+      ),
+      customTypes: [input],
+    );
+    Future<Object?> run(
+      String text, [
+      Map<String, Object?> variables = const {},
+    ]) {
+      got = null;
+      return graphQL.parseAndExecute(text, variableValues: variables);
+    }
+
+    const variables = {
+      'v': [1, null],
+    };
+    for (var name in ['all', 'positive']) {
+      await run('{ $name(v: [1, null]) }');
+      expect(got, allOf(equals([1, null]), isA<List<int?>>()), reason: name);
+      await run('query (\$v: [Int]) { $name(v: \$v) }', variables);
+      expect(got, allOf(equals([1, null]), isA<List<int?>>()), reason: name);
+      await run('query (\$v: [Int] = [1, null]) { $name(v: \$v) }');
+      expect(got, [1, null], reason: name);
+      await run('query (\$n: Int) { $name(v: [1, \$n]) }', {'n': null});
+      expect(got, [1, null], reason: name);
+      await run('{ $name(v: [1]) }');
+      expect(got, isA<List<int>>(), reason: name);
+    }
+
+    const object = {
+      'l': [1, null],
+    };
+    await run('{ object(v: {l: [1, null]}) }');
+    expect(got, object);
+    await run(r'query ($v: In) { object(v: $v) }', {'v': object});
+    expect(got, object);
+
+    for (var (text, given) in [
+      ('{ some(v: [1, null]) }', const <String, Object?>{}),
+      (r'query ($v: [Int]) { some(v: $v) }', variables),
+    ]) {
+      await expectLater(
+        run(text, given),
+        throwsA(isA<GraphQLException>()),
+        reason: text,
+      );
+    }
+  });
+
+  test('a request nested too deep is an error', () async {
+    var input = inputObjectType('In');
+    input.inputFields.add(inputField('i', input));
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field(
+              'a',
+              graphQLString,
+              inputs: [GraphQLFieldInput('v', input)],
+              resolve: (_, _) => 'x',
+            ),
+          ],
+        ),
+      ),
+      customTypes: [input],
+    );
+    Matcher fails(String message) => throwsA(
+      isA<GraphQLException>().having(
+        (e) => e.errors.single.message,
+        'message',
+        message,
+      ),
+    );
+    const tooDeep = 'The document is nested more than 500 levels deep.';
+
+    await expectLater(
+      () => graphQL.parseAndExecute('{${'...{' * 4000}a${'}' * 4000}}'),
+      fails(tooDeep),
+    );
+
+    // Fragments, each a level, in either order.
+    String chain(int n, {bool reversed = false}) {
+      var fragments = [
+        for (var i = 1; i < n - 1; i++)
+          'fragment F$i on Query { ...F${i + 1} }',
+        'fragment F${n - 1} on Query { a }',
+      ];
+      return '{ ...F1 } ${(reversed ? fragments.reversed : fragments).join(' ')}';
+    }
+
+    for (var reversed in [false, true]) {
+      expect(await graphQL.parseAndExecute(chain(500, reversed: reversed)), {
+        'a': 'x',
+      });
+      for (var n in [501, 10000]) {
+        await expectLater(
+          () => graphQL.parseAndExecute(chain(n, reversed: reversed)),
+          fails(tooDeep),
+          reason: '$n $reversed',
+        );
+      }
+    }
+
+    Future<Object?> variable(int n) {
+      Object? value;
+      for (var i = 0; i < n; i++) {
+        value = {'i': value};
+      }
+      return graphQL.parseAndExecute(
+        r'query ($v: In) { a(v: $v) }',
+        variableValues: {'v': value},
+      );
+    }
+
+    expect(await variable(500), {'a': 'x'});
+    for (var n in [501, 10000]) {
+      await expectLater(
+        () => variable(n),
+        fails('The value of variable "v" is nested more than 500 levels deep.'),
+      );
+    }
+  });
 }

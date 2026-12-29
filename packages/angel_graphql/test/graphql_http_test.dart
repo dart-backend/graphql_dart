@@ -203,6 +203,7 @@ void main() {
       ((result as Map)['errors'] as List).single['message'],
       startsWith('"variables" is not valid JSON'),
     );
+    expect(status, 400);
   });
 
   test('a body that is not JSON is told to the client', () async {
@@ -210,6 +211,30 @@ void main() {
     request.headers.contentType = ContentType.json;
     var result = await send(request, '{');
     expect('$result', isNot(contains('Internal server error')));
+    expect(status, 400);
+  });
+
+  test('a malformed request has the status of its error', () async {
+    for (var (method, type, body) in [
+      ('POST', 'text/plain', '{ hello }'),
+      ('POST', 'application/json', '{}'),
+      ('POST', 'application/json', '{"query": "{ hello }", "variables": "1"}'),
+      ('PUT', 'application/json', '{"query": "{ hello }"}'),
+    ]) {
+      var request = await client.openUrl(method, uri);
+      request.headers.contentType = ContentType.parse(type);
+      var result = await send(request, body);
+      expect((result as Map)['errors'], isNotEmpty, reason: '$method $body');
+      expect(status, 400, reason: '$method $body');
+    }
+  });
+
+  test('an invalid query has status 200, and its errors', () async {
+    for (var query in ['{', '{ nope }']) {
+      var result = await postJson({'query': query});
+      expect((result as Map)['errors'], isNotEmpty, reason: query);
+      expect(status, 200, reason: query);
+    }
   });
 
   test('GET reads its query parameters', () async {
@@ -400,6 +425,7 @@ void main() {
         {'0': 'a.txt'},
       );
       expect((result as Map)['errors'], isNotEmpty);
+      expect(status, 400);
     });
   });
 

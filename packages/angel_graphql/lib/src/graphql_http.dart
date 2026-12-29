@@ -41,12 +41,11 @@ const _preflightHeaders = [
 
 /// The body of [req], which is read here as Angel parses none of this type;
 /// like Angel, it refuses one larger than [RequestContext.maxBodySize].
-Future<String> _readText(RequestContext req, ResponseContext res) async {
+Future<String> _readText(RequestContext req) async {
   var limit = req.maxBodySize;
   var bytes = BytesBuilder(copy: false);
   await for (var chunk in req.body ?? const Stream<List<int>>.empty()) {
     if (limit != null && bytes.length + chunk.length > limit) {
-      res.statusCode = HttpStatus.requestEntityTooLarge;
       throw AngelHttpException(
         statusCode: HttpStatus.requestEntityTooLarge,
         message: 'Request body exceeds the limit of $limit bytes.',
@@ -57,7 +56,6 @@ Future<String> _readText(RequestContext req, ResponseContext res) async {
   try {
     return utf8.decode(bytes.takeBytes());
   } on FormatException {
-    res.statusCode = HttpStatus.badRequest;
     throw AngelHttpException.badRequest(
       message: 'The request body is not valid UTF-8.',
     );
@@ -135,6 +133,10 @@ Object? _decode(String text, String name) {
 /// without it, if clients are not authenticated by cookies or anything else
 /// that browsers send by themselves.
 ///
+/// A request that is malformed, such as one without a `query` or of another
+/// content type, is answered with the status of its error, mostly 400. One whose
+/// query is invalid, or fails, is answered with status 200 and its errors.
+///
 /// The client gets the message of a [GraphQLException] or [AngelHttpException]
 /// that a resolver throws. Anything else is logged, and is an "Internal server
 /// error" for the client, unless [GraphQL.showInternalErrors] is set.
@@ -173,7 +175,6 @@ RequestHandler graphQLHttp(
       // Syntax errors are reported by parseAndExecute.
       if (parser.errors.isEmpty &&
           graphQL.getOperation(document, operationName).isSubscription) {
-        res.statusCode = HttpStatus.badRequest;
         throw AngelHttpException.badRequest(
           message: 'This endpoint does not serve subscriptions.',
         );
@@ -218,7 +219,6 @@ RequestHandler graphQLHttp(
             graphQL
                 .getOperation(document, operationName as String?)
                 .isMutation) {
-          res.statusCode = HttpStatus.methodNotAllowed;
           res.headers['allow'] = 'POST';
           throw AngelHttpException(
             statusCode: HttpStatus.methodNotAllowed,
@@ -305,6 +305,16 @@ RequestHandler graphQLHttp(
     bool hasHeader(String name) =>
         req.headers!.value(name)?.trim().isNotEmpty ?? false;
 
+    /// The errors of [e], as which the request is answered, with its status.
+    Map<String, dynamic> fail(AngelHttpException e) {
+      // `onSubscription` may have sent its own.
+      if (res.isOpen) res.statusCode = e.statusCode;
+      return GraphQLException([
+        GraphQLExceptionError(e.message),
+        for (var error in e.errors) GraphQLExceptionError(error),
+      ]).toJson();
+    }
+
     try {
       if (req.method == 'GET') {
         if (await validateQuery(graphQlPostBody)(req, res) as bool) {
@@ -312,7 +322,7 @@ RequestHandler graphQLHttp(
         }
       } else if (req.method == 'POST') {
         if (req.headers!.contentType?.mimeType == graphQlContentType.mimeType) {
-          var text = await _readText(req, res);
+          var text = await _readText(req);
           checkSubscription(text, null);
           return await sendGraphQLResponse(
             await graphQL.parseAndExecute(
@@ -328,7 +338,6 @@ RequestHandler graphQLHttp(
         } else if (req.headers!.contentType?.mimeType ==
             'multipart/form-data') {
           if (requirePreflight && !_preflightHeaders.any(hasHeader)) {
-            res.statusCode = HttpStatus.badRequest;
             throw AngelHttpException.badRequest(
               message:
                   'A multipart/form-data request must have a non-empty '
@@ -342,16 +351,8 @@ RequestHandler graphQLHttp(
       } else {
         throw AngelHttpException.badRequest();
       }
-    } on ValidationException catch (e) {
-      var errors = <GraphQLExceptionError>[GraphQLExceptionError(e.message)];
-
-      errors.addAll(e.errors.map((ee) => GraphQLExceptionError(ee)).toList());
-      return GraphQLException(errors).toJson();
     } on AngelHttpException catch (e) {
-      var errors = <GraphQLExceptionError>[GraphQLExceptionError(e.message)];
-
-      errors.addAll(e.errors.map((ee) => GraphQLExceptionError(ee)).toList());
-      return GraphQLException(errors).toJson();
+      return fail(e);
     } on SyntaxError catch (e) {
       return GraphQLException.fromSourceSpan(e.message, e.span!).toJson();
     } on GraphQLException catch (e) {

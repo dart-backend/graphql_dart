@@ -68,7 +68,7 @@ Clients get the message of a `GraphQLException` that a resolver throws. Anything
 
 For the events of a subscription, which are JSON, `GraphQL.errorsOf(event)` gives these errors. During development, `GraphQL(schema, showInternalErrors: true)` gives clients the original messages.
 
-A request that selects more than 50,000 fields is rejected before it runs, as a short one can select millions through fragments that use each other. Set `maxFields` of `GraphQL` for another limit. The fields of a list count once, however long the list is, so limit the length of lists in your resolvers. A request can also select up to 500 fields of introspection, and not nest its lists, such as `fields`.
+A request that selects more than 50,000 fields is rejected before it runs, as a short one can select millions through fragments that use each other. Set `maxFields` of `GraphQL` for another limit. The fields of a list count once, however long the list is, so limit the length of lists in your resolvers. A request can also select up to 500 fields of introspection, and not nest its lists, such as `fields`. One nested more than 500 levels deep, with its fragments, is rejected too, as is a variable whose value is.
 
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 

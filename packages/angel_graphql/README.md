@@ -144,6 +144,8 @@ var schema = graphQLSchema(
 );
 ```
 
+`graphQLHttp` answers a malformed request, such as one without a `query`, with status 400. The errors of a query itself come with status 200, as GraphQL clients expect.
+
 HTTP requests are not suited to pushing data continuously, so `graphQLHttp` answers subscriptions with status 400 unless you handle their streams yourself:
 
 ```dart

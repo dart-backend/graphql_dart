@@ -13,6 +13,7 @@
 
 ### Fixes in 9.0.0
 
+* **Enums:** The doc comments, `@Deprecated` and `@GraphQLDocumentation` of enum values are generated, where they were ignored.
 * **Enums:** Resolvers can return the index of an enum value, as `toJson` of a model holds. Run the generator again to get this.
 * **Types:** Models can refer to themselves, or to each other, where using their types overflowed the stack. Run the generator again to get this.
 * **Types:** A field or interface whose class has no `@graphQLClass`, but a superclass that has, gets the type of that superclass, where the code did not compile.
