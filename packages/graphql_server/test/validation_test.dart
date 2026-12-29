@@ -859,6 +859,48 @@ void main() {
       },
     );
   });
+
+  test('a repeated argument with a number too large is an error', () async {
+    var input = inputObjectType(
+      'In',
+      inputFields: [inputField('f', graphQLFloat), inputField('c', graphQLInt)],
+    );
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field(
+              'echo',
+              graphQLString,
+              inputs: [GraphQLFieldInput('i', input)],
+              resolve: (_, _) => 'x',
+            ),
+          ],
+        ),
+      ),
+    );
+    Future<Object?> run(String a, String b) => graphQL.parseAndExecute(
+      'query (\$c: Int) { echo(i: {f: $a, c: \$c}) echo(i: {f: $b, c: \$c}) }',
+    );
+    Matcher fails(String message) => throwsA(
+      isA<GraphQLException>().having(
+        (e) => e.errors.map((e) => e.message),
+        'messages',
+        contains(contains(message)),
+      ),
+    );
+
+    for (var number in ['1e999', '-1e999']) {
+      await expectLater(
+        run(number, number),
+        fails('Expected "f" to be finite.'),
+      );
+    }
+    await expectLater(run('1e999', '-1e999'), fails('arguments differ'));
+    await expectLater(run('1.5', '2.5'), fails('arguments differ'));
+    expect(await run('1.5', '1.50'), {'echo': 'x'});
+  });
 }
 
 class _Fragile extends GraphQLScalarType<String, String> {

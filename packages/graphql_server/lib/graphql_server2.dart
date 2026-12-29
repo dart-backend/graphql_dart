@@ -2488,6 +2488,8 @@ class _MergeCheck {
     ListValueContext(:var values) => '[${values.map(_literal).join(', ')}]',
     ObjectValueContext(:var fields) =>
       '{${([for (var f in fields) '${f.nameToken.text}: ${_literal(f.value)}']..sort()).join(', ')}}',
+    // Not as JSON, which has no infinity, as of `1e999`.
+    NumberValueContext(:var numberValue) => '$numberValue',
     _ => json.encode(value.computeValue(const {})),
   };
 }

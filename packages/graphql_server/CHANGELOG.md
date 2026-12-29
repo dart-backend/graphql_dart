@@ -57,6 +57,7 @@
 * **Variables:** Enum and `Date` variables work within an input object or list, as in `{color: $c}`.
 * **Input objects:** A field given as a variable that was omitted, as in `{n: $n}`, takes its default. Defaults that are input objects have the defaults of their own fields.
 * **Arguments:** An `ID` accepts an integer, and a list a single value, with `graphql_schema2` 9.0.0.
+* **Arguments:** A number too large for a `Float`, such as `1e999`, is an error of the request also in a repeated field, where it was an internal error.
 * **Arguments:** A literal `null` is accepted for a nullable argument.
 * **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.
 * **`@jsonpath`:** A variable is read anew for each event of a subscription, where it kept the value of the first.
