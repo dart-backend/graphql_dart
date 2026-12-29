@@ -352,6 +352,49 @@ void main() {
     expect(await run('{ ... on Query { name } }'), {'name': 'root'});
   });
 
+  test('fragments can be on the polymorphicName of the query type', () async {
+    var schema = graphQLSchema(
+      queryType: objectType(
+        'Query',
+        description: 'All of it.',
+        polymorphicName: 'RootQ',
+        fields: [field('a', graphQLString, resolve: (_, _) => 'x')],
+      ),
+    );
+    for (var introspect in [true, false]) {
+      var graphQL = GraphQL(schema, introspect: introspect);
+      for (var text in [
+        '{ ...F } fragment F on RootQ { a }',
+        '{ ... on RootQ { a } }',
+        '{ ... on Query { a } }',
+      ]) {
+        expect(await graphQL.parseAndExecute(text), {'a': 'x'}, reason: text);
+      }
+    }
+    expect(
+      await GraphQL(schema).parseAndExecute(
+        '{ __schema { queryType { name description } types { name } } }',
+      ),
+      {
+        '__schema': allOf(
+          containsPair('queryType', {
+            'name': 'Query',
+            'description': 'All of it.',
+          }),
+          containsPair(
+            'types',
+            predicate<Object?>(
+              (types) =>
+                  (types as List).where((t) => t['name'] == 'Query').length ==
+                  1,
+              'lists Query once',
+            ),
+          ),
+        ),
+      },
+    );
+  });
+
   test('fragments can be on a polymorphicName', () async {
     var dog = GraphQLObjectType('Dog', null, polymorphicName: 'dog')
       ..fields.add(field('bark', graphQLString));

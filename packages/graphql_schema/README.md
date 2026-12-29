@@ -67,7 +67,7 @@ All GraphQL types are generic, `GraphQLType<Value, Serialized>`: `Value` is the 
 * `objectType` creates a `GraphQLObjectType` with fields, and with `isInterface: true` an interface. Give the types of a union or interface an `isTypeOf`, such as `instanceOf<Dog>()`, if resolvers return model objects rather than `Map`s.
 * `field` creates a field of an object type, with its type, arguments (`inputs`) and `resolve` callback.
 * `listOf` creates a list of another type.
-* If types refer to themselves or to each other, give `objectType` their fields as `lazyFields: () => [...]`.
+* If types refer to themselves or to each other, give `objectType` their fields as `lazyFields: () => [...]`. These can also use `coerceToInputObject()` of those types for their arguments.
 * `inputObjectType` and `inputField` create an input object type and its fields.
 * `enumType` and `enumTypeFromStrings` create an enum type.
 
@@ -166,7 +166,9 @@ final colorType = enumType('Color', {'RED': Color.red, 'GREEN': Color.green});
 final sizeType = enumTypeFromStrings('Size', ['SMALL', 'LARGE']);
 ```
 
-A resolver can return the Dart value, such as `Color.red`, which is output as its name, `RED`. A Dart enum value named like one of the type's names, such as a `Size.SMALL`, is output as that name too, and so is its index, so a model serialized to a map, which holds one or the other, can be returned.
+A resolver can return the Dart value, such as `Color.red`, which is output as its name, `RED`. A Dart enum value named like one of the type's names, such as a `Size.SMALL`, is output as that name too.
+
+A model serialized to a map can hold an enum value as its index, which works for an `enumType` of Dart enum values and for generated types. For `enumTypeFromStrings`, set `inDeclarationOrder: true` if its names are in the order of the Dart enum; otherwise an index is an error.
 
 ## Input objects
 

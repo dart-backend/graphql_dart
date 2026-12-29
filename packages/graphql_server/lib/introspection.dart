@@ -89,7 +89,12 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
   fields.addAll(schema.queryType!.fields);
 
   return GraphQLSchema(
-    queryType: objectType(schema.queryType!.name, fields: fields),
+    queryType: objectType(
+      schema.queryType!.name,
+      description: schema.queryType!.description,
+      polymorphicName: schema.queryType!.polymorphicName,
+      fields: fields,
+    ),
     mutationType: schema.mutationType,
     subscriptionType: schema.subscriptionType,
     directiveTypes: schema.directiveTypes,

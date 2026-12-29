@@ -13,6 +13,7 @@
 
 ### Fixes in 9.0.0
 
+* **Enums:** Resolvers can return the index of an enum value, as `toJson` of a model holds. Run the generator again to get this.
 * **Types:** Models can refer to themselves, or to each other, where using their types overflowed the stack. Run the generator again to get this.
 * **Types:** A field or interface whose class has no `@graphQLClass`, but a superclass that has, gets the type of that superclass, where the code did not compile.
 * **Types:** Types and `type` callbacks of an import with a prefix keep the prefix.

@@ -310,4 +310,5 @@ final GraphQLEnumType<String> completionStatusGraphQLType = enumTypeFromStrings(
   'CompletionStatus',
   const ['COMPLETE', 'INCOMPLETE'],
   description: 'The completion status of a to-do item.',
+  inDeclarationOrder: true,
 );

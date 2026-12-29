@@ -211,7 +211,8 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
       // Generate a top-level xGraphQLType object
       b.body.add(
         Field((b) {
-          // enumTypeFromStrings(String name, List<String> values, {String description}
+          // enumTypeFromStrings(String name, List<String> values,
+          //     {String description, bool inDeclarationOrder})
           var args = <Expression>[literalString2(clazz.displayName)];
           var values = clazz.firstFragment.fields
               .where((f) => f.element.isEnumConstant)
@@ -219,6 +220,8 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
           var named = <String, Expression>{};
 
           _applyDescription(named, clazz, clazz.documentationComment);
+          // So that toJson() of a model, which holds an index, can be returned.
+          named['inDeclarationOrder'] = literalTrue;
 
           args.add(
             literalConstList(values.map<Expression>(literalString2).toList()),

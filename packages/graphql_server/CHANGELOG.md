@@ -48,7 +48,7 @@
 * **WebSockets:** A result that cannot be written as JSON is an error of its operation, where it was uncaught and the client got no answer.
 * **WebSockets:** With the older protocol, a `start` sent while `onConnect` still runs is served after it, instead of dropped.
 * **WebSockets:** With the older protocol, messages after `connection_terminate` no longer throw, and a field named `data` keeps its name.
-* **Fragments:** A fragment can be on an interface of the query type, and on a `polymorphicName` wherever its type is.
+* **Fragments:** A fragment can be on an interface of the query type, and on a `polymorphicName` wherever its type is, also that of the query type.
 * **Fragments:** `... on Dog` no longer applies to another type that has all of Dog's fields.
 * **Unions and interfaces:** Resolvers can return model objects, told apart by the new `isTypeOf` of `graphql_schema2` 9.0.0.
 * **Variables:** Enum and `Date` variables work within an input object or list, as in `{color: $c}`.

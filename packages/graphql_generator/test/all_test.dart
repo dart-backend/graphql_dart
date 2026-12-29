@@ -240,6 +240,15 @@ class Item {
     expect(await compileErrors(source), isEmpty);
   }, timeout: timeout);
 
+  test('an enum type takes the indexes of its values', () async {
+    const source = '''
+@graphQLClass
+enum Color { red, green }
+''';
+    expect(await generate(source), contains('inDeclarationOrder: true'));
+    expect(await compileErrors(source), isEmpty);
+  }, timeout: timeout);
+
   test('takes the type that the type callback returns', () async {
     const source = '''
 GraphQLType jsonType() => graphQLString;

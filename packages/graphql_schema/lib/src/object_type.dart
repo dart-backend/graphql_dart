@@ -19,9 +19,55 @@ class GraphQLObjectType
   /// The list of fields that an object of this type is expected to have.
   ///
   /// Those of `lazyFields` are created when this is first read.
-  late final List<GraphQLObjectField> fields = [...?_lazyFields?.call()];
+  List<GraphQLObjectField> get fields => _fields ??= _createFields();
+
+  List<GraphQLObjectField>? _fields;
 
   final Iterable<GraphQLObjectField> Function()? _lazyFields;
+
+  /// Whether [_lazyFields] is running.
+  bool _creatingFields = false;
+
+  /// The outermost creation of lazy fields that is running, if any.
+  static _FieldCreation? _creation;
+
+  List<GraphQLObjectField> _createFields() {
+    var lazyFields = _lazyFields;
+    if (lazyFields == null) return [];
+    if (_creatingFields) {
+      throw StateError('The lazyFields of "$name" read its own fields.');
+    }
+
+    var outermost = _creation == null;
+    var creation = _creation ??= _FieldCreation();
+    _creatingFields = true;
+    try {
+      var created = _fields = [...lazyFields()];
+      creation.types.add(this);
+      if (outermost) {
+        // From here on, input types can read the fields of any type.
+        _creation = null;
+        for (var fill in creation.inputTypes) {
+          fill();
+        }
+      }
+      return created;
+    } catch (_) {
+      if (outermost) {
+        // So that the next read fails too, not giving unfinished input types.
+        for (var type in creation.types) {
+          type._fields = null;
+        }
+        for (var type in creation.converted) {
+          type._inputObject = null;
+        }
+      }
+      rethrow;
+    } finally {
+      _creatingFields = false;
+      if (outermost) _creation = null;
+    }
+  }
 
   /// `true` if this type should be treated as an *interface*, which child types can [inheritFrom].
   ///
@@ -91,6 +137,10 @@ class GraphQLObjectType
   ///
   /// It is built once and reused, so fields added to this type after the first
   /// call are not included. See [toInputObject] for which fields are kept.
+  ///
+  /// Called by `lazyFields`, it returns a type whose fields are filled in once
+  /// the lazy ones are created, so this type can be an argument of its own
+  /// fields. An error about them is then thrown by [fields].
   @override
   GraphQLType<Map<String, dynamic>, Map<String, dynamic>>
   coerceToInputObject() {
@@ -98,18 +148,27 @@ class GraphQLObjectType
     if (cached != null) return cached;
     _checkCanBeInput();
 
-    var outermost = _converting == null;
-    var converting = _converting ??= [];
-    var start = converting.length;
     var input = _inputObject = GraphQLInputObjectType(
       '${name}Input',
       description: description,
     );
+    if (_creation case var creation?) {
+      creation.converted.add(this);
+      creation.inputTypes.add(() => _fillInputObject(input));
+    } else {
+      _fillInputObject(input);
+    }
+    return input;
+  }
+
+  void _fillInputObject(GraphQLInputObjectType input) {
+    var outermost = _converting == null;
+    var converting = _converting ??= [];
+    var start = converting.length;
     converting.add(this);
 
     try {
       input.inputFields.addAll(_inputFields());
-      return input;
     } catch (_) {
       // Types started since this one may refer to its unfinished input type.
       for (var type in converting.sublist(start)) {
@@ -150,11 +209,17 @@ class GraphQLObjectType
       return coerceToInputObject() as GraphQLInputObjectType;
     }
 
-    return GraphQLInputObjectType(
+    var input = GraphQLInputObjectType(
       name,
       description: description ?? this.description,
-      inputFields: _inputFields(),
     );
+    void fill() => input.inputFields.addAll(_inputFields());
+    if (_creation case var creation?) {
+      creation.inputTypes.add(fill);
+    } else {
+      fill();
+    }
+    return input;
   }
 
   void _checkCanBeInput() {
@@ -357,6 +422,19 @@ class GraphQLObjectType
   // Fields are left out: hashing them would recurse forever on self-referencing
   // types. Equal objects still share these values, so they hash equally.
   int get hashCode => hash4(name, description, isInterface, polymorphicName);
+}
+
+/// What was made while lazy fields were being created, which may refer to types
+/// whose fields are not there yet.
+class _FieldCreation {
+  /// The types whose fields were created.
+  final types = <GraphQLObjectType>[];
+
+  /// The types whose shared input types were made.
+  final converted = <GraphQLObjectType>[];
+
+  /// Each fills in the fields of an input type.
+  final inputTypes = <void Function()>[];
 }
 
 /// A test of whether a value is a [T], for [GraphQLObjectType.isTypeOf].
