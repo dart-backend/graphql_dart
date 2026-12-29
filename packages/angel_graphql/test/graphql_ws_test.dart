@@ -217,6 +217,18 @@ void main() {
       await client.close();
     });
 
+    test('closes for a long message of the client', () async {
+      for (var type in ['a' * 200, 'é' * 100]) {
+        var client = await connect(['graphql-transport-ws']);
+        client.send({'type': type});
+        expect(await client.closed(), 4400);
+        expect(
+          client.socket.closeReason,
+          allOf(startsWith('Invalid message type'), endsWith('...')),
+        );
+      }
+    });
+
     test('closes with 4403 when onConnect rejects', () async {
       var client = await connect(['graphql-transport-ws']);
       client.send({

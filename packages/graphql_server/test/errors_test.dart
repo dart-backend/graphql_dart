@@ -60,11 +60,14 @@ void main() {
     isInterface: true,
     fields: [field('name', graphQLString)],
   );
-  objectType(
+  var dog = objectType(
     'Dog',
     interfaces: [named],
     fields: [field('name', graphQLString), field('bark', graphQLString)],
   );
+
+  var node = objectType('Node', fields: [field('id', graphQLId)]);
+  node.fields.add(field('self', node));
 
   var graphQL = GraphQL(
     graphQLSchema(
@@ -108,6 +111,8 @@ void main() {
           ),
           field('pet', GraphQLUnionType('Pet', [cat])),
           field('named', named),
+          field('animal', GraphQLUnionType('Animal', [cat, dog])),
+          field('node', node),
         ],
       ),
       mutationType: objectType(
@@ -216,6 +221,87 @@ void main() {
 
     test('several fields at once', () async {
       expect((await failure('{ a b }')).errors, hasLength(2));
+    });
+  });
+
+  group('selections of one response key', () {
+    for (var (text, message) in [
+      (
+        'mutation { one two one(fail: true) }',
+        'Fields "one" conflict, because their arguments differ. '
+            'Give them different aliases.',
+      ),
+      (
+        '{ a: ok a: fails }',
+        'Fields "a" conflict, because "ok" and "fails" are different fields. '
+            'Give them different aliases.',
+      ),
+      (
+        '{ users { name } ...F } fragment F on Query { users { name: role } }',
+        'Fields "name" conflict, because "name" and "role" are different '
+            'fields. Give them different aliases.',
+      ),
+      (
+        '{ named { a: name ... on Dog { a: bark } } }',
+        'Fields "a" conflict, because "name" and "bark" are different fields. '
+            'Give them different aliases.',
+      ),
+    ]) {
+      test('are rejected if they differ: $text', () async {
+        var e = await failure(text);
+        expect(e.errors.single.message, message);
+        expect(e.errors.single.locations, hasLength(2));
+        expect(e.hasData, isFalse);
+        expect(calls, isEmpty);
+      });
+    }
+
+    test('are merged if they are the same', () async {
+      expect(
+        await graphQL.parseAndExecute(
+          r'mutation ($f: Boolean) { one(fail: $f) ...F one(fail:$f) } '
+          r'fragment F on Mutation { one(fail: $f) }',
+        ),
+        {'one': 'one'},
+      );
+      expect(calls, ['one']);
+    });
+
+    test('can differ on types that exclude each other', () async {
+      expect(
+        await graphQL.parseAndExecute(
+          '{ animal { ... on Cat { a: meow } ... on Dog { a: bark } } }',
+        ),
+        {'animal': null},
+      );
+    });
+
+    test('are checked in little time, however they are nested', () async {
+      // Each fragment spreads the next one twice: 2^40 paths.
+      var text = StringBuffer('{ node { ...F0 } }');
+      for (var i = 0; i < 40; i++) {
+        text.write(
+          ' fragment F$i on Node { a: self { ...F${i + 1} } '
+          'b: self { ...F${i + 1} } }',
+        );
+      }
+      text.write(' fragment F40 on Node { id }');
+      var watch = Stopwatch()..start();
+      expect(await graphQL.parseAndExecute('$text'), {'node': null});
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+
+      watch.reset();
+      var many = '{ ${'users { name } ' * 20000}}';
+      expect(await graphQL.parseAndExecute(many), {
+        'users': [
+          {'name': 'a'},
+          {'name': 'b'},
+        ],
+      });
+      expect(watch.elapsed, lessThan(const Duration(seconds: 20)));
+
+      var e = await failure('{ ${'ok ' * 200001}}');
+      expect(e.errors.single.message, startsWith('The request is too complex'));
     });
   });
 

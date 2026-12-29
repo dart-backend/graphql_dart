@@ -20,7 +20,7 @@ abstract class TransportWSServer {
   /// The JSON text messages of the connection.
   final StreamChannel<String> channel;
 
-  /// Closes the connection with a close code and a reason.
+  /// Closes the connection with a close code and a reason of at most 123 bytes.
   final void Function(int code, String reason) close;
 
   /// How long to wait for `connection_init`, before closing with
@@ -290,8 +290,24 @@ abstract class TransportWSServer {
 
   void _closeWith(int code, String reason) {
     if (_closed) return;
-    close(code, reason);
+    close(code, _shortened(reason));
     _end();
+  }
+
+  /// The start of [reason] that fits in the 123 bytes that a WebSocket's close
+  /// reason can have. Closing with a longer one, which may hold a client's text,
+  /// would throw, and leave the connection open.
+  static String _shortened(String reason) {
+    if (utf8.encode(reason).length <= 123) return reason;
+    var out = StringBuffer();
+    var length = 0;
+    for (var rune in reason.runes) {
+      var char = String.fromCharCode(rune);
+      length += utf8.encode(char).length;
+      if (length > 120) break;
+      out.write(char);
+    }
+    return '$out...';
   }
 
   /// Stops all operations and timers, once the connection has ended.

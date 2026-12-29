@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:graphql_parser2/graphql_parser2.dart';
@@ -416,6 +417,12 @@ class GraphQL {
     checkDirectives(operation.directives);
     check(operation.selectionSet, root);
     if (errors.isNotEmpty) throw GraphQLException(errors);
+
+    _MergeCheck(
+      document,
+      typeOf,
+      _innermost,
+    ).check(operation.selectionSet, root);
   }
 
   /// The variables that [value] is, or has within its lists and objects.
@@ -1692,4 +1699,171 @@ class GraphQL {
 
     return false;
   }
+}
+
+/// Checks that the selections that share a response key are of one field, with
+/// the same arguments, as they are resolved once.
+///
+/// Selections on different object types can differ, as only those of the type an
+/// object has are resolved.
+class _MergeCheck {
+  _MergeCheck(this._document, this._typeOf, this._innermost);
+
+  /// How many selections to look at before a request is rejected, so that one
+  /// made to be slow to check is not. Far more than any real one has.
+  static const _limit = 200000;
+
+  final DocumentContext _document;
+  final GraphQLType? Function(TypeConditionContext, GraphQLType) _typeOf;
+  final GraphQLType Function(GraphQLType) _innermost;
+
+  late final _fragments = {
+    // The first of a name is the one that is used.
+    for (var fragment
+        in _document.definitions
+            .whereType<FragmentDefinitionContext>()
+            .toList()
+            .reversed)
+      fragment.name: fragment,
+  };
+
+  final _ids = Map<SelectionSetContext, int>.identity();
+  final _signatures = Map<FieldContext, String>.identity();
+  final _checked = <String>{};
+  final _errors = <GraphQLExceptionError>[];
+  var _count = 0;
+
+  /// Throws if selections within [selectionSet], on [type], conflict.
+  void check(SelectionSetContext selectionSet, GraphQLType type) {
+    _check([(selectionSet, type)]);
+    if (_errors.isNotEmpty) throw GraphQLException(_errors);
+  }
+
+  /// Checks [sets], which are merged, each on its type.
+  void _check(List<(SelectionSetContext, GraphQLType)> sets) {
+    var ids = {
+      for (var (set, type) in sets)
+        '${_ids.putIfAbsent(set, () => _ids.length)} ${type.name}',
+    }.toList()..sort();
+    if (!_checked.add(ids.join(','))) return;
+
+    var fields = <String, List<(FieldContext, GraphQLType)>>{};
+    var spread = <String?>{};
+    for (var (set, type) in sets) {
+      _collect(set, type, fields, spread);
+    }
+
+    for (var MapEntry(:key, value: selections) in fields.entries) {
+      if (selections.length == 1 && selections.single.$1.selectionSet == null) {
+        continue;
+      }
+      // Those on an interface or union can be merged with any of the others.
+      var shared = <(FieldContext, GraphQLType)>[];
+      var byType = <String?, List<(FieldContext, GraphQLType)>>{};
+      for (var selection in selections) {
+        var (_, type) = selection;
+        var isShared =
+            type is! GraphQLObjectType ||
+            type.isInterface ||
+            type.possibleTypes.isNotEmpty;
+        (isShared ? shared : byType[type.name] ??= []).add(selection);
+      }
+      for (var ofType in byType.isEmpty ? [shared] : byType.values) {
+        _checkMerged(key, byType.isEmpty ? shared : [...shared, ...ofType]);
+      }
+    }
+  }
+
+  /// Checks [selections], which are resolved as one field for the response key
+  /// [key], and then their own selections.
+  void _checkMerged(String key, List<(FieldContext, GraphQLType)> selections) {
+    _add(selections.length);
+    var (first, _) = selections.first;
+    for (var (field, _) in selections.skip(1)) {
+      if (_signature(field) == _signature(first)) continue;
+      var name = _name(first), other = _name(field);
+      _errors.add(
+        GraphQLExceptionError(
+          'Fields "$key" conflict, because '
+          '${name == other ? 'their arguments differ' : '"$name" and "$other" are different fields'}. '
+          'Give them different aliases.',
+          locations: [
+            for (var FieldContext(:fieldName) in [first, field])
+              GraphExceptionErrorLocation.fromSourceLocation(
+                fieldName.span!.start,
+              ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    var sets = [
+      for (var (field, type) in selections)
+        if (field.selectionSet case var set?)
+          (
+            set,
+            _innermost(
+              (type as GraphQLObjectType).fields
+                  .firstWhere((f) => f.name == _name(field))
+                  .type,
+            ),
+          ),
+    ];
+    if (sets.isNotEmpty) _check(sets);
+  }
+
+  /// Adds the fields of [set], on [type], to [fields] by response key, with
+  /// those of its fragments, once each as [spread] tells.
+  void _collect(
+    SelectionSetContext set,
+    GraphQLType type,
+    Map<String, List<(FieldContext, GraphQLType)>> fields,
+    Set<String?> spread,
+  ) {
+    _add(set.selections.length);
+    for (var selection in set.selections) {
+      if (selection.field case var field?) {
+        var key = field.fieldName.alias?.alias ?? field.fieldName.name!;
+        (fields[key] ??= []).add((field, type));
+      } else if (selection.fragmentSpread case var fragmentSpread?) {
+        if (!spread.add(fragmentSpread.name)) continue;
+        var fragment = _fragments[fragmentSpread.name]!;
+        var on = _typeOf(fragment.typeCondition, type);
+        if (on != null) _collect(fragment.selectionSet, on, fields, spread);
+      } else if (selection.inlineFragment case var fragment?) {
+        var condition = fragment.typeCondition;
+        var on = condition == null ? type : _typeOf(condition, type);
+        if (on != null) _collect(fragment.selectionSet, on, fields, spread);
+      }
+    }
+  }
+
+  void _add(int count) {
+    _count += count;
+    if (_count > _limit) {
+      throw GraphQLException.fromMessage(
+        'The request is too complex: it selects too many fields.',
+      );
+    }
+  }
+
+  static String? _name(FieldContext field) =>
+      field.fieldName.alias?.name ?? field.fieldName.name;
+
+  /// The name and arguments of [field], the same for those that can be merged.
+  String _signature(FieldContext field) => _signatures[field] ??= [
+    _name(field)!,
+    ...[for (var a in field.arguments) '${a.name}: ${_literal(a.value)}']
+      ..sort(),
+  ].join(', ');
+
+  static String _literal(InputValueContext value) => switch (value) {
+    VariableContext(:var name) => '\$$name',
+    EnumValueContext(:var nameToken) => nameToken.text,
+    ListValueContext(:var values) => '[${values.map(_literal).join(', ')}]',
+    ObjectValueContext(:var fields) =>
+      '{${([for (var f in fields) '${f.nameToken.text}: ${_literal(f.value)}']..sort()).join(', ')}}',
+    _ => json.encode(value.computeValue(const {})),
+  };
 }

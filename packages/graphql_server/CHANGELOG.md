@@ -5,6 +5,7 @@
 ### Breaking changes in 9.1.0
 
 * **Breaking:** A request that selects an unknown field, or uses an unknown fragment, type or variable, is rejected before it runs, where the field was left out.
+* **Breaking:** Different fields, or one field with different arguments, cannot share a response key, as in `{ create(n: 1) create(n: 2) }`. Give them aliases.
 * **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved, also the later ones of a mutation. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
 * **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
 * **Breaking:** The locations of errors count from 1, instead of 0.
@@ -25,6 +26,7 @@
 * **Variables:** Default values and values read by `@jsonpath` are validated and converted, as given ones are.
 * **Execution:** A field selected more than once, as in `{ me { id } me { name } }`, is resolved once, where its resolver ran once per selection, repeating mutations.
 * **Lists:** Several invalid items in a list are one failed request, where the errors after the first were uncaught, and could end the server.
+* **Security:** An invalid `graphql-transport-ws` message with a long type or id closes its connection, where it threw an uncaught error and left it open.
 * **Security:** A fragment that spreads itself, directly or through others, is rejected, where it could overflow the stack or never end.
 * **Fragments:** `... on Dog` no longer applies to another type that has all of Dog's fields.
 * **Unions and interfaces:** Resolvers can return model objects, told apart by the new `isTypeOf` of `graphql_schema2` 9.0.0.
