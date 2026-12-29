@@ -5,11 +5,16 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'transport.dart';
 
+/// A client connected to a `Server`, as a channel of [OperationMessage]s.
 class RemoteClient extends StreamChannelMixin<OperationMessage> {
+  /// The JSON objects of the connection.
   final StreamChannel<Map> channel;
-  final StreamChannelController<OperationMessage> _ctrl =
-      StreamChannelController();
 
+  /// Synchronous, so that messages sent before [close] are not lost.
+  final StreamChannelController<OperationMessage> _ctrl =
+      StreamChannelController(sync: true);
+
+  /// Creates a client of a [channel] of decoded JSON objects.
   RemoteClient.withoutJson(this.channel) {
     // A message sent after the connection has closed is dropped.
     _ctrl.local.stream.listen((m) => _addTo(channel.sink, m.toJson()));
@@ -24,13 +29,14 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
         } on ArgumentError {
           return;
         }
-        _ctrl.local.sink.add(message);
+        _addTo(_ctrl.local.sink, message);
       },
       onError: _ctrl.local.sink.addError,
       onDone: _ctrl.local.sink.close,
     );
   }
 
+  /// Creates a client of a [channel] of JSON text, such as a WebSocket's.
   RemoteClient(StreamChannel<String> channel)
     : this.withoutJson(_jsonChannel(channel));
 
@@ -42,7 +48,7 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
   static StreamChannel<Map> _jsonChannel(StreamChannel<String> channel) {
     var outgoing = StreamController<Map>();
     outgoing.stream
-        .map(json.encode)
+        .map(_encode)
         .listen((m) => _addTo(channel.sink, m), onDone: channel.sink.close);
     return StreamChannel(
       channel.stream.expand((text) {
@@ -55,6 +61,22 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
       }),
       outgoing.sink,
     );
+  }
+
+  /// The JSON of [message], with an error for a payload that has none.
+  static String _encode(Map message) {
+    try {
+      return json.encode(message);
+    } on JsonUnsupportedObjectError {
+      return json.encode({
+        ...message,
+        'payload': {
+          'errors': [
+            {'message': 'The result cannot be written as JSON.'},
+          ],
+        },
+      });
+    }
   }
 
   /// Adds [message] to [sink], unless the sink is closed.
@@ -72,6 +94,7 @@ class RemoteClient extends StreamChannelMixin<OperationMessage> {
   @override
   Stream<OperationMessage> get stream => _ctrl.foreign.stream;
 
+  /// Closes the connection, after the messages already sent.
   void close() {
     channel.sink.close();
     _ctrl.local.sink.close();

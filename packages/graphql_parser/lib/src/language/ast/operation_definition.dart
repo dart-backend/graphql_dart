@@ -32,6 +32,7 @@ class OperationDefinitionContext extends ExecutableDefinitionContext {
   /// The [String] value of the [nameToken].
   String? get name => nameToken?.text;
 
+  /// Creates this node from its tokens and child nodes.
   OperationDefinitionContext(
     this.typeToken,
     this.nameToken,

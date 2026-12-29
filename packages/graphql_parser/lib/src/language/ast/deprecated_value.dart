@@ -1,7 +1,7 @@
 import 'input_value.dart';
 
-/// Use [ConstantContext] instead. This class remains solely for backwards compatibility.
-@Deprecated("Use [ConstantContext]")
+/// Use [InputValueContext] instead. This class remains solely for backwards compatibility.
+@Deprecated("Use [InputValueContext]")
 abstract class ValueContext<T> extends InputValueContext<T> {
   /// Return a constant value.
   T get value;

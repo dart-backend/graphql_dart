@@ -13,11 +13,11 @@ import 'package:recase/recase.dart';
 import 'package:source_gen/source_gen.dart';
 
 /// Generates GraphQL schemas, statically.
-Builder graphQLBuilder(_) {
+Builder graphQLBuilder(BuilderOptions _) {
   return SharedPartBuilder([_GraphQLGenerator()], 'graphql_generator2');
 }
 
-var _docComment = RegExp(r'^/// ', multiLine: true);
+var _docComment = RegExp(r'^/// ?', multiLine: true);
 
 /// [name], a Dart or GraphQL name, which goes into a generated string, with its
 /// `$`s escaped, as a Dart name may hold one. A name holds no backslash or
@@ -85,37 +85,75 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
     return clazz.isAbstract && !serializableTypeChecker.hasAnnotationOf(clazz);
   }
 
-  bool _isGraphQLClass(InterfaceType clazz) {
-    InterfaceType? search = clazz;
-
-    while (search != null) {
-      if (_graphQLClassTypeChecker.hasAnnotationOf(search.element)) {
-        return true;
-      }
-
-      search = search.superclass;
+  /// [clazz], or the nearest superclass of it, that has a generated GraphQL
+  /// type; `null` if none has.
+  InterfaceType? _graphQLClassOf(InterfaceType clazz) {
+    for (InterfaceType? type = clazz; type != null; type = type.superclass) {
+      if (_graphQLClassTypeChecker.hasAnnotationOf(type.element)) return type;
     }
+    return null;
+  }
 
-    return false;
+  /// The name of [element] in the code of [library], with the prefix of the
+  /// import it comes from, if it has one; `null` if it is not imported.
+  String? _nameIn(LibraryElement library, Element element) {
+    var name = element.displayName;
+    if (element.library == library) return name;
+    String? prefixed;
+    for (var import in library.firstFragment.libraryImports) {
+      var prefix = import.prefix?.element.displayName;
+      var key = prefix == null ? name : '$prefix.$name';
+      if (import.namespace.get2(key) != element) continue;
+      if (prefix == null) return name;
+      prefixed ??= key;
+    }
+    return prefixed;
+  }
+
+  /// The classes whose GraphQL types that of [clazz] implements: those it
+  /// implements itself, or through its superclasses, and the nearest superclass
+  /// that is an interface in GraphQL, whose type has those above it.
+  Set<InterfaceType> _interfacesOf(ClassElement clazz) {
+    var out = {...clazz.interfaces.map(_graphQLClassOf).nonNulls};
+    for (var type = clazz.supertype; type != null; type = type.superclass) {
+      var element = type.element;
+      if (element is ClassElement &&
+          isInterface(element) &&
+          _graphQLClassTypeChecker.hasAnnotationOf(element)) {
+        out.add(type);
+        break;
+      }
+      out.addAll(type.interfaces.map(_graphQLClassOf).nonNulls);
+    }
+    return out;
   }
 
   /// A reference to the generated GraphQL type of [type]. A `@serializable`
   /// model's type is named after its generated class, as `todoGraphQLType` of
   /// `TodoEntity` or `_Todo`. The element's name is used, as the type's display
-  /// string has a `?` when it is nullable.
-  Expression _graphQLTypeOf(InterfaceType type) {
+  /// string has a `?` when it is nullable. The type has the prefix, if any, that
+  /// [library] imports the class with.
+  Expression _graphQLTypeOf(LibraryElement library, InterfaceType type) {
     var name = type.element.displayName;
     if (serializableTypeChecker.hasAnnotationOf(type.element)) {
       name = generatedClassNameOf(name);
     }
 
-    return refer('${ReCase(name).camelCase}GraphQLType');
+    var parts = _nameIn(library, type.element)?.split('.') ?? const [];
+    var prefix = parts.length > 1 ? '${parts.first}.' : '';
+    return refer('$prefix${ReCase(name).camelCase}GraphQLType');
   }
 
-  Expression _inferType(String className, String name, DartType type) {
+  Expression _inferType(
+    LibraryElement library,
+    String className,
+    String name,
+    DartType type,
+  ) {
     // Firstly, check if it's a GraphQL class.
-    if (type is InterfaceType && _isGraphQLClass(type)) {
-      return _graphQLTypeOf(type);
+    if (type is InterfaceType) {
+      var graphQLClass = _graphQLClassOf(type);
+      if (graphQLClass != null) return _graphQLTypeOf(library, graphQLClass);
     }
 
     var primitive = {
@@ -138,7 +176,7 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
         type.typeArguments.isNotEmpty &&
         TypeChecker.typeNamed(Iterable).isAssignableFromType(type)) {
       var arg = type.typeArguments[0];
-      var inner = _inferType(className, name, arg);
+      var inner = _inferType(library, className, name, arg);
 
       return refer('listOf').call([inner]);
     }
@@ -163,9 +201,22 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
 
     if (docString != null) {
       named['description'] = literalString2(
-        docString.replaceAll(_docComment, '').replaceAll('\n', '\\n'),
+        docString.replaceAll(_docComment, ''),
       );
     }
+  }
+
+  /// Adds the reason of the `@Deprecated` of [element], if it has one.
+  void _applyDeprecation(Map<String, Expression> named, Element element) {
+    var annotation = TypeChecker.typeNamed(Deprecated)
+        .firstAnnotationOf(element);
+    if (annotation == null) return;
+    var dep = ConstantReader(annotation);
+    named['deprecationReason'] = literalString2(
+      dep.peek('message')?.stringValue ??
+          dep.peek('expires')?.stringValue ??
+          'Expires: ${deprecated.message}.',
+    );
   }
 
   Library _buildEnumSchemaLibrary(EnumElement clazz, ConstantReader ann) {
@@ -173,18 +224,32 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
       // Generate a top-level xGraphQLType object
       b.body.add(
         Field((b) {
-          // enumTypeFromStrings(String name, List<String> values, {String description}
-          var args = <Expression>[literalString2(clazz.displayName)];
-          var values = clazz.firstFragment.fields
-              .where((f) => f.element.isEnumConstant)
-              .map((f) => f.name);
+          var values = [
+            for (var constant in clazz.fields)
+              if (constant.isEnumConstant)
+                (name: constant.displayName, named: _enumValueArgs(constant)),
+          ];
+          // A list of names will do if there is nothing else to tell of them.
+          var plain = values.every((v) => v.named.isEmpty);
           var named = <String, Expression>{};
 
           _applyDescription(named, clazz, clazz.documentationComment);
+          // So that toJson() of a model, which holds an index, can be returned.
+          named['inDeclarationOrder'] = literalTrue;
 
-          args.add(
-            literalConstList(values.map<Expression>(literalString2).toList()),
-          );
+          var args = [
+            literalString2(clazz.displayName),
+            if (plain)
+              literalConstList([for (var v in values) literalString2(v.name)])
+            else
+              literalList([
+                for (var v in values)
+                  refer('GraphQLEnumValue').call([
+                    literalString2(v.name),
+                    literalString2(v.name),
+                  ], v.named),
+              ]),
+          ];
 
           b
             ..name = '${ReCase(clazz.displayName).camelCase}GraphQLType'
@@ -195,10 +260,20 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
                 ..types.add(refer('String')),
             )
             ..modifier = FieldModifier.final$
-            ..assignment = refer('enumTypeFromStrings').call(args, named).code;
+            ..assignment = refer(
+              plain ? 'enumTypeFromStrings' : 'GraphQLEnumType<String>',
+            ).call(args, named).code;
         }),
       );
     });
+  }
+
+  /// The description and deprecation of an enum's [constant].
+  Map<String, Expression> _enumValueArgs(FieldElement constant) {
+    var named = <String, Expression>{};
+    _applyDescription(named, constant, constant.documentationComment);
+    _applyDeprecation(named, constant);
+    return named;
   }
 
   Library _buildClassSchemaLibrary(
@@ -219,10 +294,16 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
           // Add documentation
           _applyDescription(named, clazz, clazz.documentationComment);
 
+          // Tell a model object's type in a union or interface.
+          if (!isInterface(clazz)) {
+            named['isTypeOf'] = CodeExpression(
+              Code('instanceOf<${clazz.displayName}>()'),
+            );
+          }
+
           // Add interfaces
-          var interfaces = clazz.interfaces
-              .where(_isGraphQLClass)
-              .map(_graphQLTypeOf);
+          var interfaces = _interfacesOf(clazz)
+              .map((type) => _graphQLTypeOf(clazz.library, type));
 
           named['interfaces'] = literalList(interfaces);
 
@@ -280,19 +361,10 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
             );
 
             // Check if it is deprecated.
-            var depAnn = TypeChecker.typeNamed(Deprecated).firstAnnotationOf(
+            _applyDeprecation(
+              named,
               annotatedWith(TypeChecker.typeNamed(Deprecated)),
             );
-
-            if (depAnn != null) {
-              var dep = ConstantReader(depAnn);
-              var reason =
-                  dep.peek('message')?.stringValue ??
-                  dep.peek('expires')?.stringValue ??
-                  'Expires: ${deprecated.message}.';
-
-              named['deprecationReason'] = literalString2(reason);
-            }
 
             // Description finder...
             var docEl = annotatedWith(_graphQLDoc);
@@ -312,8 +384,30 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
               var cr = ConstantReader(doc);
               var typeName = cr.peek('typeName')?.objectValue.toSymbolValue();
 
+              // A callback that returns the type: a top-level function or a
+              // static method.
+              var typeOf = cr.peek('type')?.objectValue.toFunctionValue();
+
               if (typeName != null) {
                 type = refer(typeName);
+              } else if (typeOf != null) {
+                var owner = typeOf.enclosingElement;
+                var isStatic = owner is InstanceElement;
+                var function = _nameIn(
+                  clazz.library,
+                  isStatic ? owner : typeOf,
+                );
+                if (function == null) {
+                  throw InvalidGenerationSourceError(
+                    'The library of "${clazz.displayName}" must import '
+                    '"${typeOf.displayName}", which gives the type of its '
+                    'field "${field.displayName}".',
+                    element: field,
+                  );
+                }
+                type = refer(
+                  isStatic ? '$function.${typeOf.displayName}' : function,
+                ).call([]);
               }
             }
 
@@ -325,7 +419,8 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
             }
 
             // Resolve the field from a model object; a Map is read by the
-            // server before the resolver is called. An enum value is given as
+            // server, which calls the resolver only if the field is not in
+            // it, and is then null. An enum value is given as
             // it is, for the field's GraphQL enum type to name. Another value
             // is a GraphQL error, not a TypeError, which would fail the
             // request.
@@ -342,7 +437,7 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
               Code(
                 '(obj, _) => obj is ${clazz.displayName} '
                 '? obj.${field.displayName} '
-                ': obj == null '
+                ': obj == null || obj is Map '
                 '? null '
                 ": throw GraphQLException.fromMessage('$message')",
               ),
@@ -356,6 +451,7 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
                   literalString2(graphQLName),
                   type ??
                       _inferType(
+                        clazz.library,
                         clazz.displayName,
                         field.displayName,
                         field.type,
@@ -367,7 +463,12 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
             );
           }
 
-          named['fields'] = literalList(fields);
+          // Lazily, as models can refer to themselves, and to each other.
+          named['lazyFields'] = Method(
+            (b) => b
+              ..lambda = true
+              ..body = literalList(fields).code,
+          ).closure;
 
           b
             ..name = '${ctx.modelClassNameRecase.camelCase}GraphQLType'

@@ -11,8 +11,8 @@ Executes GraphQL queries, mutations and subscriptions against a schema of [`pack
 
 ```yaml
 dependencies:
-  graphql_schema2: ^8.0.0
-  graphql_server2: ^9.0.0
+  graphql_schema2: ^9.0.0
+  graphql_server2: ^9.1.0
 ```
 
 ## Usage
@@ -51,20 +51,49 @@ void main() async {
 }
 ```
 
+If only some fields fail, the others are still resolved. The exception then has their `data`, where a field that failed is `null` (or its parent, if it is non-null), and `toJson()` gives the whole response, `{errors: [...], data: {...}}`. Each error has the `path` of its field, and an `originalError` and `stackTrace` for your logs if a resolver threw anything but a `GraphQLException`. An invalid request, such as one with an unknown field or argument, is rejected before it runs.
+
+Clients get the message of a `GraphQLException` that a resolver throws. Anything else may hold SQL, file paths or other secrets, so its message is "Internal server error". Log the original:
+
+```dart
+} on GraphQLException catch (e) {
+  for (var error in e.errors) {
+    if (error.originalError != null) {
+      log.severe('A resolver failed', error.originalError, error.stackTrace);
+    }
+  }
+  print(e.toJson());
+}
+```
+
+For the events of a subscription, which are JSON, `GraphQL.errorsOf(event)` gives these errors. During development, `GraphQL(schema, showInternalErrors: true)` gives clients the original messages.
+
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 
 HTTP handling, like `graphQLHttp` in `graphql-js`, is not included, as it depends on the framework you use. The `graphQLHttp` of `package:angel3_graphql` is an example: [`graphql_http.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/angel_graphql/lib/src/graphql_http.dart)
 
+## Limits
+
+A short request can select millions of fields, through fragments that use each other. So these are rejected before they run:
+
+* a request that selects more than 50,000 fields; set `maxFields` of `GraphQL` for another limit;
+* a request nested more than 500 levels deep, with its fragments, or with a variable that is;
+* an introspection request that selects more than 500 fields, or nests a list, such as `fields`, within another.
+
+The fields of a list count once, however long the list is, so limit the length of lists in your resolvers.
+
 ## Resolving fields
 
-A field's `resolve` callback gets its parent value and its arguments. A field without one is read from its parent by name, when the parent is a `Map`. For other parents, such as model objects:
+A field's `resolve` callback gets its parent value and its arguments. If the parent is a `Map` with the field's name as a key, the field is that value, and the callback is not called. A field without a callback is `null` if the `Map` does not have it. For other parents, such as model objects:
 
 * give the fields resolvers, or generate types whose fields have them with [`package:graphql_generator2`](https://pub.dev/packages/graphql_generator2); or
 * pass a `defaultFieldResolver` to `GraphQL`, which resolves the fields that have no resolver.
 
 A field that can be resolved neither way is an error that names the field, rather than `null`.
 
-Values are converted to their GraphQL type when they are output: a `DateTime`, or an ISO 8601 string such as those a `MapService` stores, for a `Date`; a Dart enum value for an enum. Arguments and variables are validated against their types, and an `Int` is accepted where a `Float` is expected.
+For a union or interface, return a model object whose type has an `isTypeOf`, or a `Map` with the fields of only one of the types. A `Map` can also name its type: `{'__typename': 'Dog', 'name': 'Rex'}`.
+
+Values are converted to their GraphQL type when they are output: a `DateTime`, or an ISO 8601 string such as those a `MapService` stores, for a `Date`; a Dart enum value for an enum; an integer for an `ID`. Arguments and variables are validated against their types, and an `Int` is accepted where a `Float` is expected, an integer for an `ID`, and a single value for a list.
 
 ## Subscriptions
 
@@ -122,16 +151,18 @@ class MyServer extends TransportWSServer {
 }
 
 // With a `WebSocketChannel` of `package:web_socket_channel`:
-// MyServer(webSocket.cast<String>(), graphQL, close: webSocket.sink.close);
+// MyServer(textChannel(webSocket), graphQL, close: webSocket.sink.close);
 ```
 
-It acknowledges connections (override `onConnect` to authenticate them), answers pings, stops an operation when the client completes it or the connection ends, and closes the connection with the protocol's close codes when it is broken, such as an operation before the connection is acknowledged.
+Use `textChannel` rather than `webSocket.cast<String>()`, which would keep the server from closing the connection.
 
-For the older protocol, extend the `Server` class in the same way. This is how `graphQLWS` in `package:angel3_graphql` serves one WebSocket with it:
+The server acknowledges connections (override `onConnect` to authenticate them), answers pings, stops an operation when the client completes it or the connection ends, and closes the connection with the protocol's close codes when it is broken, such as an operation before the connection is acknowledged.
+
+For the older protocol, extend the `Server` class in the same way, and give it a `connectionInitWaitTimeout` to close connections that send nothing. This is how `graphQLWS` in `package:angel3_graphql` serves one WebSocket with it:
 
 ```dart
 var channel = IOWebSocketChannel(socket);
-var client = stw.RemoteClient(channel.cast<String>());
+var client = stw.RemoteClient(textChannel(channel));
 var server = _GraphQLWSServer(client, graphQL, req, res, keepAliveInterval);
 await server.done;
 ```
@@ -142,6 +173,10 @@ See its source: [`graphql_ws.dart`](https://github.com/dart-backend/graphql_dart
 
 Clients can query the schema itself through introspection, which the `GraphQL` class handles; pass `introspect: false` to turn it off. To reflect a schema yourself, call `reflectSchema` of `package:graphql_server2/introspection.dart`: [API reference](https://pub.dev/documentation/graphql_server2/latest/introspection/reflectSchema.html)
 
-## Migrating from 8.x
+## Upgrading
 
-`package:graphql_server2/mirrors.dart`, with `convertDartType` and `mirrorsFieldResolver`, is removed. Generate types with `package:graphql_generator2`, or define them with the helpers of `package:graphql_schema2`. See the [change log](https://pub.dev/packages/graphql_server2/changelog) for the other changes in 9.0.0.
+**To 9.1.0:** requests are validated before they run, a field that fails leaves the `data` of the others, and clients no longer get the message of what a resolver throws, unless it is a `GraphQLException`. If you use `graphql_generator2`, run it again, as resolvers it generated before fail for some `Map`s.
+
+**From 8.x:** `package:graphql_server2/mirrors.dart`, with `convertDartType` and `mirrorsFieldResolver`, is removed. Generate types with `package:graphql_generator2`, or define them with the helpers of `package:graphql_schema2`.
+
+See the [change log](https://pub.dev/packages/graphql_server2/changelog) for all the changes.

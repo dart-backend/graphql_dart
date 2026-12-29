@@ -37,6 +37,7 @@ class TransportWSMessage {
   /// The payload of this message, if any.
   final Object? payload;
 
+  /// Creates a message.
   const TransportWSMessage(this.type, {this.id, this.payload});
 
   /// Reads a message from its JSON object; throws a [FormatException] if it
@@ -60,6 +61,7 @@ class TransportWSMessage {
     );
   }
 
+  /// This message as JSON.
   Map<String, dynamic> toJson() => {
     'type': type,
     if (id != null) 'id': id,

@@ -112,6 +112,39 @@ class TodoDecoder extends Converter<Map, Todo> {
 class TodoSerializer extends Codec<Todo, Map> {
   const TodoSerializer();
 
+  /// The name of the JSON Schema of [Todo].
+  static const String schemaName = 'Todo';
+
+  /// The JSON Schema of the map that [toMap] writes of [Todo], whose
+  /// models are `$ref`s to `#/components/schemas`.
+  static const Map<String, dynamic> jsonSchema = {
+    'type': 'object',
+    'properties': {
+      'id': {
+        'type': ['string', 'null'],
+      },
+      'created_at': {
+        'type': ['string', 'null'],
+        'format': 'date-time',
+      },
+      'updated_at': {
+        'type': ['string', 'null'],
+        'format': 'date-time',
+      },
+      'text': {
+        'type': ['string', 'null'],
+      },
+      'completed': {
+        'type': ['boolean', 'null'],
+      },
+      'completion_status': {
+        'type': ['integer', 'null'],
+        'enum': [0, 1, null],
+        'description': 'The index of CompletionStatus: COMPLETE, INCOMPLETE',
+      },
+    },
+  };
+
   @override
   TodoEncoder get encoder => const TodoEncoder();
 
@@ -133,8 +166,21 @@ class TodoSerializer extends Codec<Todo, Map> {
           : null,
       text: map['text'] as String?,
       completed: map['completed'] as bool?,
-      completionStatus: map['completion_status'] as CompletionStatus?,
+      completionStatus: map['completion_status'] is CompletionStatus
+          ? map['completion_status'] as CompletionStatus
+          : map['completion_status'] is String
+          ? CompletionStatus.values.byName(map['completion_status'] as String)
+          : map['completion_status'] is int
+          ? CompletionStatus.values[map['completion_status'] as int]
+          : null,
     );
+  }
+
+  /// Adds the JSON Schema of [Todo], and those of the models it
+  /// holds, to [schemas], by name.
+  static void addJsonSchemas(Map<String, Map<String, dynamic>> schemas) {
+    if (schemas.containsKey(schemaName)) return;
+    schemas[schemaName] = jsonSchema;
   }
 
   static Map<String, dynamic> toMap(TodoEntity? model) {
@@ -147,7 +193,9 @@ class TodoSerializer extends Codec<Todo, Map> {
       'updated_at': model.updatedAt?.toIso8601String(),
       'text': model.text,
       'completed': model.completed,
-      'completion_status': model.completionStatus,
+      'completion_status': model.completionStatus == null
+          ? null
+          : CompletionStatus.values.indexOf(model.completionStatus!),
     };
   }
 }
@@ -184,14 +232,15 @@ final GraphQLObjectType todoGraphQLType = objectType(
   'Todo',
   isInterface: false,
   description: 'A task that might not be completed yet. **Yay! Markdown!**',
+  isTypeOf: instanceOf<TodoEntity>(),
   interfaces: [],
-  fields: [
+  lazyFields: () => [
     field<dynamic, dynamic>(
       'id',
       graphQLId,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.id
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "id" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -202,7 +251,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       graphQLDate,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.createdAt
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "created_at" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -213,7 +262,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       graphQLDate,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.updatedAt
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "updated_at" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -224,7 +273,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       graphQLString,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.text
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "text" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -236,7 +285,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       deprecationReason: 'Use `completion_status` instead.',
       resolve: (obj, _) => obj is TodoEntity
           ? obj.completed
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "completed" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -247,7 +296,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       completionStatusGraphQLType,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.completionStatus
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "completion_status" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -261,4 +310,5 @@ final GraphQLEnumType<String> completionStatusGraphQLType = enumTypeFromStrings(
   'CompletionStatus',
   const ['COMPLETE', 'INCOMPLETE'],
   description: 'The completion status of a to-do item.',
+  inDeclarationOrder: true,
 );

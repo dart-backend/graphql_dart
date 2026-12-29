@@ -52,6 +52,44 @@ void main() {
     expect(typeType.validate('@root', 'POISON').successful, false);
   });
 
+  group('input coercion', () {
+    test('an ID accepts an integer', () {
+      expect(graphQLId.validate('id', 1).value, '1');
+      expect(graphQLId.validate('id', 'a').value, 'a');
+      for (var bad in [1.5, true]) {
+        expect(graphQLId.validate('id', bad).successful, isFalse);
+      }
+      expect(graphQLString.validate('s', 1).successful, isFalse);
+    });
+
+    test('a list accepts a single value', () {
+      expect(listOf(graphQLInt).validate('n', 1).value, [1]);
+      expect(listOf(listOf(graphQLInt)).validate('n', 1).value, [
+        [1],
+      ]);
+      expect(listOf(graphQLInt.nonNullable()).validate('n', 1).value, [1]);
+      expect(listOf(graphQLInt).validate('n', 'a').successful, isFalse);
+      expect(listOf(graphQLInt).validate('n', null).successful, isFalse);
+    });
+
+    test('does not apply to output, which tells union types apart', () {
+      var many = objectType(
+        'Many',
+        fields: [field('tags', listOf(graphQLString))],
+      );
+      var id = objectType('Id', fields: [field('id', graphQLId)]);
+      expect(many.validate('x', {'tags': 'a'}).successful, isFalse);
+      expect(
+        many.validate('x', {
+          'tags': ['a'],
+        }).successful,
+        isTrue,
+      );
+      expect(id.validate('x', {'id': 1}).successful, isFalse);
+      expect(id.validate('x', {'id': '1'}).successful, isTrue);
+    });
+  });
+
   group('union type', () {
     var digimonType = objectType(
       'Digimon',
@@ -105,7 +143,7 @@ void main() {
     void expectFailure(GraphQLType type, Object? input) =>
         expect(type.validate('x', input).successful, false);
 
-    test('list', () => expectFailure(listOf(graphQLId), 'abc'));
+    test('list', () => expectFailure(listOf(graphQLId), true));
     test('object', () => expectFailure(pokemonType, 5));
     test('input object', () {
       expectFailure(
@@ -243,6 +281,70 @@ void main() {
       expect(result.errors, [
         'Expected "x" at index 1 to be a non-null value.',
       ]);
+    });
+
+    test('are accepted by a type that holds them', () {
+      List<Object?> read(GraphQLType type, List<Object?> value) {
+        var holding = GraphQLListType.holding(type, value);
+        var result = holding.validate('x', value);
+        expect(result.errors, isEmpty);
+        return holding.deserialize(result.value) as List<Object?>;
+      }
+
+      expect(read(listOf(graphQLInt), [1, null]), isA<List<int?>>());
+      expect(read(listOf(graphQLInt), [1, null]), [1, null]);
+      expect(read(listOf(graphQLInt), [1]), isA<List<int>>());
+      expect(read(listOf(graphQLInt).nonNullable(), [null]), [null]);
+      expect(
+        read(listOf(listOf(graphQLInt)), [
+          [1, null],
+          null,
+        ]),
+        [
+          [1, null],
+          null,
+        ],
+      );
+      expect(
+        read(listOf(listOf(graphQLInt).nonNullable()), [
+          [1, null],
+        ]),
+        isA<List<List<int?>>>(),
+      );
+      for (var value in [
+        [null],
+        [
+          [1, null],
+          null,
+        ],
+      ]) {
+        var type = listOf(listOf(graphQLInt).nonNullable());
+        expect(
+          GraphQLListType.holding(type, value).validate('x', value).successful,
+          isFalse,
+        );
+      }
+    });
+
+    test('are accepted within input objects', () {
+      var input = inputObjectType(
+        'I',
+        inputFields: [
+          inputField('a', listOf(graphQLInt)),
+          inputField('b', listOf(graphQLInt.nonNullable())),
+        ],
+      );
+      var result = input.validate('i', {
+        'a': [1, null],
+      });
+      expect(result.errors, isEmpty);
+      expect(input.deserialize(result.value!)['a'], [1, null]);
+      expect(
+        input.validate('i', {
+          'b': [1, null],
+        }).successful,
+        isFalse,
+      );
     });
 
     test('are rejected for a non-null item type', () {
@@ -487,21 +589,29 @@ void main() {
       ]);
     });
 
-    test(
-      'only the null item is reported for a list of non-nullable values',
-      () {
-        var palette = objectType(
-          'Palette',
-          fields: [field('colors', listOf(color))],
-        );
-        expect(
-          palette.validate('x', {
-            'colors': [1, null],
-          }).errors,
-          ['x: Expected "colors" at index 1 to be a non-null value.'],
-        );
-      },
-    );
+    test('only the null item is reported for a list of non-null items', () {
+      var palette = objectType(
+        'Palette',
+        fields: [
+          field('colors', listOf(color.nonNullable())),
+          field('all', listOf(color)),
+        ],
+      );
+      expect(
+        palette.validate('x', {
+          'all': [1, null],
+        }).value,
+        {
+          'all': ['RED', null],
+        },
+      );
+      expect(
+        palette.validate('x', {
+          'colors': [1, null],
+        }).errors,
+        ['x: Expected "colors" at index 1 to be a non-null value.'],
+      );
+    });
 
     test('serialize rejects a null item for a non-null item type', () {
       expect(
@@ -552,6 +662,23 @@ void main() {
     var failed = even.validate('n', 3);
     expect(failed.successful, isFalse);
     expect(failed.errors, ['Expected "n" to be even.']);
+  });
+
+  group('output coercion', () {
+    test('an ID accepts an integer', () {
+      expect(graphQLId.convert(5), '5');
+      expect(listOf(graphQLId).convert([5, 'a']), ['5', 'a']);
+      expect(graphQLId.convert(1.5), isNull);
+    });
+
+    test('an enum accepts the name of a value', () {
+      var color = enumType('Color', {'RED': 'r', 'GREEN': 'RED'});
+      expect(color.serialize('r'), 'RED');
+      // A value comes before a name.
+      expect(color.serialize('RED'), 'GREEN');
+      expect(color.serialize('GREEN'), 'GREEN');
+      expect(() => color.serialize('BLUE'), throwsStateError);
+    });
   });
 }
 

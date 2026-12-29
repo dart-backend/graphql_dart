@@ -13,6 +13,7 @@ class StringValueContext extends InputValueContext<String> {
   /// Whether this is a block string.
   final bool isBlockString;
 
+  /// Creates this node from its tokens and child nodes.
   StringValueContext(this.stringToken, {this.isBlockString = false});
 
   @override

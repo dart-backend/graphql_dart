@@ -9,6 +9,7 @@ class TypeNameContext extends Node {
   /// The source token.
   final Token? nameToken;
 
+  /// Creates this node from its tokens and child nodes.
   TypeNameContext(this.nameToken);
 
   /// The [String] value of the [nameToken].

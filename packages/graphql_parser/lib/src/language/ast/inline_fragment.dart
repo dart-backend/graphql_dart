@@ -20,6 +20,7 @@ class InlineFragmentContext extends Node with Directives {
   /// The selections applied when the [typeCondition], if any, is met.
   final SelectionSetContext selectionSet;
 
+  /// Creates this node from its tokens and child nodes.
   InlineFragmentContext(
     this.ellipsisToken,
     this.onToken,

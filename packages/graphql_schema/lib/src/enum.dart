@@ -13,15 +13,20 @@ GraphQLEnumType enumType<Value>(
 
 /// Shorthand for building a [GraphQLEnumType] where all the possible values
 /// are mapped to Dart strings.
+///
+/// Set [inDeclarationOrder] if [values] are those of a Dart enum, in the same
+/// order, so that resolvers can return an index of that enum.
 GraphQLEnumType<String> enumTypeFromStrings(
   String name,
   List<String> values, {
   String? description,
+  bool inDeclarationOrder = false,
 }) {
   return GraphQLEnumType<String>(
     name,
     values.map((s) => GraphQLEnumValue(s, s)).toList(),
     description: description,
+    inDeclarationOrder: inDeclarationOrder,
   );
 }
 
@@ -42,25 +47,41 @@ class GraphQLEnumType<Value> extends GraphQLScalarType<Value, String> {
   @override
   final String? description;
 
-  GraphQLEnumType(this.name, this.values, {this.description});
+  /// Whether [values] are those of a Dart enum, in the same order.
+  ///
+  /// A resolver can then return the index of a value, as in a model serialized
+  /// to a map. Without it, that works only if the [values] hold Dart [Enum]s.
+  final bool inDeclarationOrder;
 
+  /// Creates an enum type of [values].
+  GraphQLEnumType(
+    this.name,
+    this.values, {
+    this.description,
+    this.inDeclarationOrder = false,
+  });
+
+  /// The name of [value], a Dart value or already a name.
   @override
   String serialize(Value value) {
     var found =
         values.firstWhereOrNull((v) => v.value == value)?.name ??
-        _nameOfDartEnum(value);
+        _nameOfDartEnum(value) ??
+        values.firstWhereOrNull((v) => v.name == value)?.name;
     if (found == null) {
       throw StateError('"$value" is not a value of the enum "$name".');
     }
     return found;
   }
 
-  /// Converts a Dart value to its name; a value that is already a name is
-  /// returned unchanged, and anything else as `null`.
+  /// Converts a Dart value, or the index of a Dart enum's value, to its name; a
+  /// value that is already a name is returned unchanged, and anything else as
+  /// `null`.
   @override
   String? convert(value) =>
       values.firstWhereOrNull((v) => v.value == value)?.name ??
       _nameOfDartEnum(value) ??
+      _nameOfIndex(value) ??
       (value is String ? value : null);
 
   /// The name of a Dart [Enum] value that one of [values] is named after, as
@@ -69,6 +90,22 @@ class GraphQLEnumType<Value> extends GraphQLScalarType<Value, String> {
       value is Enum && values.any((v) => v.name == value.name)
       ? value.name
       : null;
+
+  /// The name of the value at the index [index], as in a model serialized by
+  /// `angel3_serialize_generator` 10.1.0 or later, which writes an enum value
+  /// as its index.
+  ///
+  /// It is the index of a Dart [Enum] value, or the position among [values]
+  /// if they are [inDeclarationOrder], as those of a generated type.
+  String? _nameOfIndex(Object? index) {
+    if (index is! int || index < 0) return null;
+    for (var v in values) {
+      if (v.value case Enum e when e.index == index) return v.name;
+    }
+    return inDeclarationOrder && index < values.length
+        ? values[index].name
+        : null;
+  }
 
   @override
   Value deserialize(String serialized) {
@@ -122,6 +159,7 @@ class GraphQLEnumValue<Value> {
   /// The reason, if any, that this value was deprecated, if it indeed is deprecated.
   final String? deprecationReason;
 
+  /// Creates a value named [name], which stands for the Dart [value].
   GraphQLEnumValue(
     this.name,
     this.value, {

@@ -35,6 +35,7 @@ abstract class GraphQLType<Value, Serialized> {
   @override
   String toString() => name!;
 
+  /// A list of this type; the same as [listOf].
   GraphQLListType<Value, Serialized> list() =>
       GraphQLListType<Value, Serialized>(this);
 }
@@ -48,9 +49,46 @@ GraphQLListType<Value, Serialized> listOf<Value, Serialized>(
 class GraphQLListType<Value, Serialized>
     extends GraphQLType<List<Value>, List<Serialized>>
     with _NonNullableMixin<List<Value>, List<Serialized>> {
+  /// The type this one wraps.
   final GraphQLType<Value, Serialized> ofType;
 
+  /// Creates a list type of [ofType] items.
   GraphQLListType(this.ofType);
+
+  /// [type], or if [value] has null items that [type] allows, but whose Dart
+  /// type cannot hold them, that type with nullable items.
+  ///
+  /// `listOf(graphQLInt)` is `[Int]` in GraphQL, which allows null items, but
+  /// reads a `List<int>`. For `[1, null]`, this gives a type that reads a
+  /// `List<int?>`. The server uses it for the values of requests and resolvers.
+  static GraphQLType holding(GraphQLType type, Object? value) =>
+      _hasNullItem(type, value) ? _withNullItems(type) : type;
+
+  static bool _hasNullItem(GraphQLType type, Object? value) => switch (type) {
+    GraphQLNonNullableType(:var ofType) => _hasNullItem(ofType, value),
+    GraphQLListType(:var ofType) =>
+      value is Iterable &&
+          value.any(
+            (v) => v == null
+                ? ofType is! GraphQLNonNullableType
+                : _hasNullItem(ofType, v),
+          ),
+    _ => false,
+  };
+
+  static GraphQLType _withNullItems(GraphQLType type) {
+    if (type is GraphQLNonNullableType) {
+      return _withNullItems(type.ofType).nonNullable();
+    }
+    if (type is! GraphQLListType) return type;
+    var inner = _withNullItems(type.ofType);
+    // Made by the types themselves, which know their Dart types.
+    var list = inner.list();
+    return inner is GraphQLNonNullableType ? list : list._nullableItems();
+  }
+
+  GraphQLListType<Value?, Serialized?> _nullableItems() =>
+      GraphQLListType<Value?, Serialized?>(ofType);
 
   /// Whether a null item is allowed, and a list of [T] can hold it.
   ///
@@ -85,8 +123,15 @@ class GraphQLListType<Value, Serialized>
 
   @override
   ValidationResult<List<Serialized>> validate(String key, input) {
-    if (input is! Iterable) {
+    if (input == null) {
       return ValidationResult._failure(['Expected "$key" to be a list.']);
+    }
+    // GraphQL coerces a single value to a list of it.
+    if (input is! Iterable) {
+      var result = ofType.validate(key, input);
+      return result.successful
+          ? ValidationResult._ok(<Serialized>[result.value as Serialized])
+          : ValidationResult._failure(result.errors);
     }
 
     var out = <Serialized>[];
@@ -168,6 +213,7 @@ abstract mixin class _NonNullableMixin<Value, Serialized>
 /// A special [GraphQLType] that indicates that input values should both be non-null, and be valid when asserted against another type, named [ofType].
 class GraphQLNonNullableType<Value, Serialized>
     extends GraphQLType<Value, Serialized> {
+  /// The type this one wraps.
   final GraphQLType<Value, Serialized> ofType;
 
   GraphQLNonNullableType._(this.ofType);

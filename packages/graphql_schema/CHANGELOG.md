@@ -1,38 +1,62 @@
 # Change Log
 
+## 9.0.0
+
+### Breaking changes in 9.0.0
+
+* **Breaking:** `GraphExceptionErrorLocation` counts lines and columns from 1 instead of 0.
+* **Breaking:** `GraphQLException.toJson` returns a `Map<String, dynamic>`.
+* **Breaking:** An `Int` has 32 bits, as input and as output. For larger values, use `graphQLFloat` or a type of your own, such as `GraphQLNumType<int>('Long')`.
+* **Breaking:** A list can have `null` items unless their type is non-null, so resolvers get a `List<int?>` for `listOf(graphQLInt)`. Use `listOf(graphQLInt.nonNullable())` to reject them.
+
+### New in 9.0.0
+
+* Requires Dart 3.14 or later.
+* The whole public API is documented.
+* `isTypeOf` of object types tells the types of a union or interface apart when resolvers return model objects. Use `instanceOf<Dog>()` for it.
+* `lazyFields` of object types, for types that refer to themselves or each other.
+* `inDeclarationOrder` of enum types, for resolvers that return the index of an enum of strings.
+* `GraphQLListType.holding` gives the type that reads a list with `null` items.
+* `GraphQLException` has `data` and `hasData`, and `GraphQLExceptionError` has `path`, `originalError` and `stackTrace`.
+
+### Fixes in 9.0.0
+
+* **Input coercion:** An `ID` accepts an integer, also from resolvers, and a list accepts a single value.
+* **Input objects:** An omitted field takes its `defaultValue`, also when it is non-null or within another default.
+* **Enums:** Resolvers can return the name or index of a value.
+* **Numbers:** A `Float` accepts whole numbers from resolvers. Infinity and NaN are errors.
+* **Interfaces:** An interface knows the types that implement it through another interface.
+* **Equality:** Types with different `polymorphicName`s are not equal.
+
 ## 8.0.0
 
 ### Breaking changes in 8.0.0
 
-* **Breaking:** `validate` returns a failed `ValidationResult` for wrongly typed input instead of throwing a `TypeError`. This applies to lists, objects, input objects, unions, non-null types and the min/max/range string and number types.
-* **Breaking:** Number types reject `null`, like the other scalar types. Objects, input objects and lists still accept `null` for nullable fields and items.
-* **Breaking:** An enum's `validate` accepts only value names. Dart values are converted with `convert`, which `GraphQLObjectType.validate` applies to resolver output.
+* **Breaking:** `validate` returns a failed `ValidationResult` for wrongly typed input, instead of throwing a `TypeError`.
+* **Breaking:** Number types reject `null`, like the other scalars.
+* **Breaking:** An enum's `validate` accepts only value names; use `convert` for Dart values.
 * **Breaking:** `GraphQLType.convert` returns `null` for a value it cannot convert, instead of throwing.
-* **Breaking:** `GraphQLUnionType.coerceToInputObject` throws an `UnsupportedError`, as a union cannot be an input type.
-* **Breaking:** `toInputObject` and `coerceToInputObject` on an object type leave out a nullable field whose type cannot be an input, such as a union, an interface or an object with no input fields. They throw an `UnsupportedError` for such a field that is non-null, for an interface, and for an object left with no input fields.
-* **Breaking:** `coerceToInputObject` on an object type builds its `${name}Input` type once and returns the same instance after that, so fields added to the object type later are not included. `toInputObject` with that name returns it too, and throws an `ArgumentError` for another description, which the shared input type cannot have.
-* **Breaking:** A `GraphQLFieldResolver`'s first parameter is the parent value the field is resolved on, typed `dynamic`, instead of the field's own `Serialized` type, which it never received. A resolver can read a model object with `(todo, _) => todo.text` or `(todo, _) => (todo as Todo).text`. One that declares a type for that parameter, such as `(Todo todo, _) => ...`, no longer compiles.
-* **Breaking:** Type hash codes no longer include fields, so equal types have equal hash codes and self-referencing types can be hashed.
+* **Breaking:** `GraphQLUnionType.coerceToInputObject` throws an `UnsupportedError`.
+* **Breaking:** `toInputObject` and `coerceToInputObject` leave out nullable fields that cannot be inputs, and throw an `UnsupportedError` for non-null ones, for an interface, and if no fields are left.
+* **Breaking:** `coerceToInputObject` builds its `${name}Input` type once, so fields added later are not included. `toInputObject` with that name returns the same type, and throws an `ArgumentError` for another description.
+* **Breaking:** A `GraphQLFieldResolver`'s first parameter is the parent value, typed `dynamic`. A resolver that declares another type for it, such as `(Todo todo, _)`, no longer compiles.
+* **Breaking:** Type hash codes no longer include fields.
 
 ### New in 8.0.0
 
-* `ValidationResult.ok` and `ValidationResult.failure`, so a custom type, such as a scalar, can return the result of its `validate`.
-* `field()` accepts arguments of any type, not only the field's own type.
+* `ValidationResult.ok` and `ValidationResult.failure`, for the `validate` of custom types.
+* `field()` accepts arguments of any type.
 
 ### Fixes in 8.0.0
 
-* **Validation:** A `null` value for a nullable field is accepted, and a `null` value for a non-null field is reported once.
-* **Validation:** A `null` list item is accepted when the list's Dart type can hold it, as in `listOf<dynamic, dynamic>(...)`, and otherwise rejected with an error.
-* **Validation:** The values returned by nested validators are kept, so nested input objects have `String` keys.
-* **Serialization:** `null` field values serialize and deserialize as `null`.
-* **Numbers:** `Float` accepts and converts `Int` input.
-* **Unions:** Resolving a union or interface member handles enum, list-of-enum and `Date` fields holding Dart values.
-* **Equality:** `GraphQLFieldInput` equality compares `defaultValue`.
-* **Enums:** A Dart `Enum` value named after one of an enum type's values is serialized and converted to that name, so a model serialized to a map, which keeps its enum values, can be output.
-* **Input objects:** `toInputObject` and `coerceToInputObject` handle object types that refer to themselves or to each other, instead of overflowing the stack. A failed conversion leaves no partly built input types behind.
-* **Lists:** Resolver output for a list of enum or `Date` values is converted item by item, so a `null` item is reported on its own instead of failing every other item too.
-* **Lists:** `serialize` and `deserialize` keep a `null` item the list can hold, and throw an `ArgumentError` for one it cannot, such as a `null` item for a non-null item type, instead of passing it to the item type.
-* **Equality:** Comparing object or input object types that refer to themselves, or to each other, no longer overflows the stack, including two such types built apart, which are equal when all else about them is. Their interfaces are compared too, where they were left out, and types that many fields refer to are compared once, not once per path to them.
+* **Validation:** `null` is accepted for nullable fields and for list items the Dart list type can hold, and reported once for non-null fields.
+* **Validation:** Nested input objects have `String` keys.
+* **Serialization:** `null` field values and list items are kept, or rejected with an `ArgumentError` where the type cannot hold them.
+* **Numbers:** `Float` accepts `Int` input.
+* **Enums:** A Dart `Enum` value named like one of the type's values is output as that name.
+* **Lists and unions:** Enum and `Date` values are converted in lists, unions and interfaces, item by item.
+* **Recursive types:** Types that refer to themselves, or each other, can be compared, hashed and converted to input types without a stack overflow.
+* **Equality:** `defaultValue`s of arguments and interfaces of object types are compared.
 
 ## 7.0.0
 

@@ -16,7 +16,7 @@ Add `graphql_parser2` as a dependency in your `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  graphql_parser2: ^8.0.0
+  graphql_parser2: ^9.0.0
 ```
 
 ## Usage
@@ -61,6 +61,9 @@ The parser follows the specification, and rejects what it forbids, for example:
 * integers with leading zeros, such as `007`;
 * a line break in a `"..."` string;
 * a variable in a default value, such as `$a: Int = $b`;
+* an empty selection set, `{ }`, or argument list, `()`;
 * a fragment named `on`.
 
-See the [change log](https://pub.dev/packages/graphql_parser2/changelog) for what changed in 8.0.0.
+A document nested more than 500 levels deep is a syntax error too, as it could overflow the stack. For another limit, use `Parser(scan(text), maxDepth: 100)`.
+
+See the [change log](https://pub.dev/packages/graphql_parser2/changelog) for what changed in each version.

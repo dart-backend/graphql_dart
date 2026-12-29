@@ -31,6 +31,26 @@ void main() {
     });
   });
 
+  test('rejects empty braces and parentheses', () {
+    const selections = ['A selection set cannot be empty.'];
+    for (var text in [
+      '{}',
+      'query {}',
+      '{ user { } }',
+      '{ ... on User {} }',
+      'fragment F on User {}',
+    ]) {
+      expect(errorsOf(text), selections, reason: text);
+    }
+    expect(errorsOf('{ user() }'), ['An argument list cannot be empty.']);
+    expect(errorsOf('query Q() { a }'), [
+      'Variable definitions cannot be empty.',
+    ]);
+    // Values can be empty, and a malformed item is one error.
+    expect(errorsOf('{ a(x: {}, y: []) }'), isEmpty);
+    expect(errorsOf('{ a(x) }'), ['Missing colon after name in argument.']);
+  });
+
   group('numbers', () {
     test('uppercase and signed exponents', () {
       expect(argumentValue('{ a(x: 1E2) }'), 100);
@@ -176,5 +196,92 @@ void main() {
     var before = parser.current;
     expect(parser.parseFragmentSpread(), isNull);
     expect(parser.current, same(before));
+  });
+
+  group('a document nested too deep', () {
+    const message = 'The document is nested more than 500 levels deep.';
+    var documents = {
+      'selection sets': (int n) => '${'{a' * n}${'}' * n}',
+      'fragments': (int n) => '{${'...{' * (n - 1)}a${'}' * (n - 1)}}',
+      'lists': (int n) => '{a(b: ${'[' * (n - 1)}${']' * (n - 1)})}',
+      'objects': (int n) => '{a(b: ${'{c: ' * (n - 1)}1${'}' * (n - 1)})}',
+      'types': (int n) => 'query(\$a: ${'[' * n}Int${']' * n}) {a}',
+    };
+    for (var MapEntry(key: name, value: document) in documents.entries) {
+      test('is a single error: $name', () {
+        for (var n in [501, 20000]) {
+          var parser = Parser(scan(document(n)))..parseDocument();
+          expect(parser.errors.map((e) => e.message), [message], reason: '$n');
+          expect(parser.errors.single.span, isNotNull);
+        }
+      });
+
+      test('can have as many levels as the limit: $name', () {
+        var parser = Parser(scan(document(500)))..parseDocument();
+        expect(parser.errors, isEmpty);
+      });
+    }
+
+    test('has the limit of maxDepth', () {
+      Parser parse(String text) =>
+          Parser(scan(text), maxDepth: 2)..parseDocument();
+      expect(parse('{a{b} c{d}}').errors, isEmpty);
+      expect(parse('{a{b{c}}}').errors, hasLength(1));
+    });
+  });
+
+  group('the span of a node', () {
+    test('goes from its opening to its closing bracket', () {
+      const text = r'query ($v: [Int] = [1 , 2 ]) { a(o: { k: [ 1 ] }) { b } }';
+      var query =
+          Parser(scan(text)).parseDocument().definitions.single
+              as OperationDefinitionContext;
+      var definition = query.variableDefinitions!.variableDefinitions.single;
+      var field = query.selectionSet.selections.single.field!;
+      expect(definition.type.span.text, '[Int]');
+      expect(definition.defaultValue!.value.span!.text, '[1 , 2 ]');
+      expect(query.selectionSet.span!.text, text.substring(29));
+      expect(field.arguments.single.value.span!.text, '{ k: [ 1 ] }');
+      expect(field.span!.text, 'a(o: { k: [ 1 ] }) { b }');
+    });
+
+    // Its cost was that of its depth times its size.
+    var many = '1 ' * 50000;
+    for (var (name, document) in [
+      ('lists', (int n) => '{a(b: ${'[' * n}$many${']' * n})}'),
+      ('objects', (int n) => '{a(b: ${'{c: ' * n}[$many]${'}' * n})}'),
+      ('selection sets', (int n) => '${'{a' * n}{${'b ' * 50000}}${'}' * n}'),
+    ]) {
+      test('does not make deep documents slow: $name', () {
+        Duration time(int depth) {
+          var tokens = scan(document(depth));
+          var watch = Stopwatch()..start();
+          var parser = Parser(tokens);
+          var parsed = parser.parseDocument();
+          expect(parser.errors, isEmpty);
+          void visit(SelectionSetContext? set) {
+            if (set == null) return;
+            set.span;
+            for (var selection in set.selections) {
+              visit(selection.field?.selectionSet);
+            }
+          }
+
+          visit(
+            (parsed.definitions.single as OperationDefinitionContext)
+                .selectionSet,
+          );
+          return watch.elapsed;
+        }
+
+        time(1); // Warms up.
+        // The best of three, as other programs may be running.
+        Duration best(int depth) =>
+            [for (var i = 0; i < 3; i++) time(depth)]
+                .reduce((a, b) => a < b ? a : b);
+        var flat = best(1), deep = best(480);
+        expect(deep, lessThan(flat * 5 + const Duration(milliseconds: 100)));
+      });
+    }
   });
 }

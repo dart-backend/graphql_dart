@@ -1,26 +1,49 @@
 # Change Log
 
+## 9.0.0
+
+**Run the generator again** after upgrading, to get the changes below.
+
+### Breaking changes in 9.0.0
+
+* **Breaking:** Requires `build` 5.0.0 and `graphql_schema2` 9.0.0.
+
+### New in 9.0.0
+
+* Requires Dart 3.14 or later.
+* Generated types have an `isTypeOf`, so model objects work in unions and interfaces.
+
+### Fixes in 9.0.0
+
+* **Enums:** The doc comments, `@Deprecated` and `@GraphQLDocumentation` of enum values are used.
+* **Enums:** Resolvers can return the index of an enum value, as `toJson` of a model holds.
+* **Types:** Models can refer to themselves or to each other.
+* **Types:** `@GraphQLDocumentation(type: ...)` sets the type of a field.
+* **Types:** Types from an import with a prefix, or whose superclass has the `@graphQLClass`, compile.
+* **Interfaces:** A type implements the interfaces of its superclasses.
+* **Descriptions:** Backslashes and blank lines in doc comments are kept as written.
+
 ## 8.0.0
 
 ### Breaking changes in 8.0.0
 
 * **Breaking:** Requires `angel3_model` and `angel3_serialize_generator` 10.0.0, and `graphql_schema2` 8.0.0.
-* **Breaking:** The `id` field of a `Model` is generated as `graphQLId` instead of `graphQLString`.
-* **Breaking:** Computed getters inherited from a parent class, such as `Model.idAsInt` and `idAsString`, are no longer generated as fields.
-* **Breaking:** `@GraphQLDocumentation` and `@Deprecated` on a field declared as a field (not as a getter) are applied, so its description, deprecation reason and `typeName` now appear in the generated type.
-* **Breaking:** Each generated field has a `resolve` callback that reads it from a model object, so a resolver can return a model instead of a `Map`; a `Map` is still read by key, as before. Fields are generated as `field<dynamic, dynamic>(...)`, as a getter's value may be `null` or a model object, and a generated type no longer uses the server's `defaultFieldResolver`. A parent value that is neither a `Map` nor an instance of the class is a GraphQL error naming the field; a `null` one resolves to `null`.
-* **Breaking:** Static and private fields, and fields the serializer excludes (`@SerializableField(exclude: true)` or `@exclude`, unless `canSerialize`), are not generated, where they were, so an excluded field such as a password hash is no longer part of the schema; this covers `final` fields too.
+* **Breaking:** The `id` field of a `Model` is a `graphQLId` instead of a `graphQLString`.
+* **Breaking:** Inherited computed getters, such as `Model.idAsInt`, are not generated.
+* **Breaking:** `@GraphQLDocumentation` and `@Deprecated` apply to fields as well as getters.
+* **Breaking:** Fields have resolvers that read them from model objects, so resolvers can return models as well as `Map`s. The server's `defaultFieldResolver` is not used, and another parent value is an error.
+* **Breaking:** Static and private fields, and fields the serializer excludes, such as a password hash, are not generated.
 
 ### New in 8.0.0
 
-* The generator no longer imports `dart:mirrors`; `typeName` symbols are read through the analyzer.
+* The generator no longer uses `dart:mirrors`.
 
 ### Fixes in 8.0.0
 
-* **Types:** A reference to another generated type is named after the class the serializer generates, so a field of type `TodoEntity` refers to `todoGraphQLType`, as `_Todo` already did.
-* **Types:** A nullable field of a generated class or enum type, such as `CompletionStatus?`, generates valid code instead of `completionStatus?GraphQLType`.
-* **Deprecation:** The `@Deprecated` message is used as the deprecation reason instead of "Expires: next release.".
-* **Names:** A `$` in the name of a class, field or enum value, or in a doc comment or deprecation message, is escaped in the generated code, which did not compile.
+* **Types:** References to `@serializable` models use the generated class's name, such as `todoGraphQLType` for `TodoEntity`.
+* **Types:** Nullable fields of generated class and enum types compile.
+* **Deprecation:** The `@Deprecated` message is the deprecation reason.
+* **Names:** A `$` in names, doc comments and deprecation messages is escaped.
 
 ## 7.0.0
 

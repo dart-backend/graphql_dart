@@ -13,6 +13,7 @@ class VariableDefinitionsContext extends Node {
   /// The variables defined in this node.
   final List<VariableDefinitionContext> variableDefinitions = [];
 
+  /// Creates this node from its tokens and child nodes.
   VariableDefinitionsContext(this.lParenToken, this.rParenToken);
 
   @override

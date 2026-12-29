@@ -22,6 +22,8 @@ class DataLoader<Id, Data> {
   bool _scheduled = false;
   bool _closed = false;
 
+  /// Creates a loader that fetches with [loadMany], which must return one value
+  /// per key, in the order of the keys.
   DataLoader(this.loadMany, {this.cache = true});
 
   Future<void> _dispatch() async {

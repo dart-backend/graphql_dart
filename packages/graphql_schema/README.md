@@ -25,7 +25,7 @@ To execute queries against a schema, use [`package:graphql_server2`](https://pub
 
 ```yaml
 dependencies:
-  graphql_schema2: ^8.0.0
+  graphql_schema2: ^9.0.0
 ```
 
 ## Usage
@@ -64,13 +64,14 @@ All GraphQL types are generic, `GraphQLType<Value, Serialized>`: `Value` is the 
 ## Helpers
 
 * `graphQLSchema` creates a `GraphQLSchema`.
-* `objectType` creates a `GraphQLObjectType` with fields, and with `isInterface: true` an interface.
+* `objectType` creates a `GraphQLObjectType` with fields, and with `isInterface: true` an interface. Give the types of a union or interface an `isTypeOf`, such as `instanceOf<Dog>()`, if resolvers return model objects rather than `Map`s.
 * `field` creates a field of an object type, with its type, arguments (`inputs`) and `resolve` callback.
 * `listOf` creates a list of another type.
+* If types refer to themselves or to each other, give `objectType` their fields as `lazyFields: () => [...]`. These can also use `coerceToInputObject()` of those types for their arguments.
 * `inputObjectType` and `inputField` create an input object type and its fields.
 * `enumType` and `enumTypeFromStrings` create an enum type.
 
-The scalar types are `graphQLString`, `graphQLId`, `graphQLBoolean`, `graphQLInt`, `graphQLFloat` and `graphQLDate`.
+The scalar types are `graphQLString`, `graphQLId`, `graphQLBoolean`, `graphQLInt`, `graphQLFloat` and `graphQLDate`. An `Int` has 32 bits: for larger integers, such as times in milliseconds, use `graphQLFloat` or a type of your own, such as `GraphQLNumType<int>('Long')`.
 
 ## Non-null and list types
 
@@ -81,7 +82,7 @@ Call `nonNullable()` on a type to make it non-null, and use `listOf` for lists:
 final scores = listOf(graphQLInt.nonNullable()).nonNullable();
 ```
 
-A list item may be `null` only if the item type is nullable, and the Dart list type can hold `null`: `listOf(graphQLString)` is a list of non-nullable Dart `String`s, while `listOf<dynamic, dynamic>(graphQLString)` accepts `null` items.
+A list item may be `null` unless its type is non-null. So for an argument of `listOf(graphQLInt)`, a resolver gets a `List<int>`, but a `List<int?>` if a client sends `[1, null]`: read it as a `List<int?>`, or make the items `nonNullable()`. If you call `validate` yourself, `listOf(graphQLInt)` rejects `null` items, as its Dart type cannot hold them; use the type that `GraphQLListType.holding(type, value)` gives for the value.
 
 ## Arguments and resolvers
 
@@ -134,7 +135,7 @@ Future<List<Map<String, dynamic>>> findCharacters(String title) async => [
 ];
 ```
 
-A field without a `resolve` callback is read from its parent by name when the parent is a `Map`. To resolve fields of other objects, such as model classes, give the fields resolvers, or generate them with `package:graphql_generator2`:
+A field is read from its parent by name when the parent is a `Map` that has it. To resolve fields of other objects, such as model classes, give the fields resolvers, or generate them with `package:graphql_generator2`:
 
 ```dart
 class Character {
@@ -165,7 +166,9 @@ final colorType = enumType('Color', {'RED': Color.red, 'GREEN': Color.green});
 final sizeType = enumTypeFromStrings('Size', ['SMALL', 'LARGE']);
 ```
 
-A resolver can return the Dart value, such as `Color.red`, which is output as its name, `RED`. A Dart enum value named like one of the type's names, such as a `Size.SMALL`, is output as that name too, so a model serialized to a map, which keeps its enum values, can be returned.
+A resolver can return the Dart value, such as `Color.red`, which is output as its name, `RED`. A Dart enum value named like one of the type's names, such as a `Size.SMALL`, is output as that name too.
+
+A model serialized to a map can hold an enum value as its index, which works for an `enumType` of Dart enum values and for generated types. For `enumTypeFromStrings`, set `inDeclarationOrder: true` if its names are in the order of the Dart enum; otherwise an index is an error.
 
 ## Input objects
 
@@ -180,6 +183,8 @@ final todoInput = inputObjectType(
   ],
 );
 ```
+
+`inputField` takes a `defaultValue`, which an omitted field is given.
 
 `coerceToInputObject()` builds the input type of an object type, named `${name}Input`. It is built once, and shared by every field that refers to the object type, so a type that refers to itself works. A field whose type cannot be an input is left out if it is nullable, such as a union or an interface; a non-null one, an interface itself, or an object with no input fields left, throws an `UnsupportedError`.
 
@@ -238,4 +243,4 @@ void main() {
 
 `validate` returns a failed `ValidationResult` for input of the wrong type, rather than throwing. An `Int` is accepted, and converted, where a `Float` is expected.
 
-See the [change log](https://pub.dev/packages/graphql_schema2/changelog) for what changed in 8.0.0.
+See the [change log](https://pub.dev/packages/graphql_schema2/changelog) for what changed in each version.

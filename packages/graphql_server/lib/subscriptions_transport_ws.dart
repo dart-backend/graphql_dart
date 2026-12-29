@@ -7,3 +7,4 @@ library;
 export 'src/apollo/remote_client.dart';
 export 'src/apollo/server.dart';
 export 'src/apollo/transport.dart';
+export 'src/text_channel.dart';

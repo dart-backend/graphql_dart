@@ -169,4 +169,83 @@ void main() {
       );
     });
   });
+
+  test('a list has the same Dart type as a variable and a literal', () async {
+    Object? received;
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field(
+              'strings',
+              graphQLString,
+              inputs: [
+                GraphQLFieldInput('x', listOf(graphQLString.nonNullable())),
+              ],
+              resolve: (_, args) {
+                received = args['x'];
+                return (args['x'] as List<String>).join();
+              },
+            ),
+            field(
+              'colors',
+              graphQLString,
+              inputs: [GraphQLFieldInput('x', listOf(color).nonNullable())],
+              resolve: (_, args) {
+                received = args['x'];
+                return 'ok';
+              },
+            ),
+            field(
+              'loose',
+              graphQLString,
+              inputs: [GraphQLFieldInput('x', listOf(graphQLString))],
+              resolve: (_, args) {
+                received = args['x'];
+                return 'ok';
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+
+    await graphQL.parseAndExecute('{ strings(x: ["a", "b"]) }');
+    expect(received, isA<List<String>>());
+    for (var type in ['[String!]', '[String]', '[String!]!']) {
+      received = null;
+      expect(
+        await graphQL.parseAndExecute(
+          'query(\$x: $type) { strings(x: \$x) }',
+          variableValues: {
+            'x': ['a', 'b'],
+          },
+        ),
+        {'strings': 'ab'},
+      );
+      expect(received, isA<List<String>>());
+    }
+
+    // Enum values are converted once, from their names.
+    await graphQL.parseAndExecute('{ colors(x: [RED, BLUE]) }');
+    var literal = received.runtimeType;
+    await graphQL.parseAndExecute(
+      r'query($x: [Color]!) { colors(x: $x) }',
+      variableValues: {
+        'x': ['RED', 'BLUE'],
+      },
+    );
+    expect(received, [1, 2]);
+    expect(received.runtimeType, literal);
+
+    // A null item, which a `List<String>` cannot hold, is kept.
+    await graphQL.parseAndExecute(
+      r'query($x: [String]) { loose(x: $x) }',
+      variableValues: {
+        'x': ['a', null],
+      },
+    );
+    expect(received, ['a', null]);
+  });
 }

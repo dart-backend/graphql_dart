@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:stream_channel/stream_channel.dart';
 
+import '../client_exception.dart';
 import 'message.dart';
 
 /// The server side of one connection of the `graphql-transport-ws` protocol,
@@ -20,7 +21,7 @@ abstract class TransportWSServer {
   /// The JSON text messages of the connection.
   final StreamChannel<String> channel;
 
-  /// Closes the connection with a close code and a reason.
+  /// Closes the connection with a close code and a reason of at most 123 bytes.
   final void Function(int code, String reason) close;
 
   /// How long to wait for `connection_init`, before closing with
@@ -36,6 +37,7 @@ abstract class TransportWSServer {
   Timer? _initTimer, _keepAlive;
   bool _initReceived = false, _acknowledged = false, _closed = false;
 
+  /// Starts serving [channel].
   TransportWSServer(
     this.channel, {
     required this.close,
@@ -80,7 +82,9 @@ abstract class TransportWSServer {
   /// Returns the data of a query or mutation, or a `Stream` of execution
   /// results (`{'data': ...}`, with `'errors'` if any) of a subscription, as
   /// `GraphQL.parseAndExecute` does. A [GraphQLException] it throws is sent
-  /// as an `error` message.
+  /// as an `error` message, or if it has data, as the operation's result. Of
+  /// anything else, the client is only told that there was an internal error:
+  /// catch and log it here.
   FutureOr<Object?> onSubscribe(
     String id,
     String query, {
@@ -212,8 +216,12 @@ abstract class TransportWSServer {
         extensions: (extensions as Map?)?.cast<String, dynamic>(),
       );
     } catch (e) {
-      if (operation.isActive(this, id)) _sendError(id, e);
-      return;
+      if (!operation.isActive(this, id)) return;
+      if (e is GraphQLException && e.hasData) {
+        if (_sendResult(id, e.toJson())) _complete(id);
+        return;
+      }
+      return _sendError(id, e);
     }
     if (!operation.isActive(this, id)) {
       // Stopped while it ran: a stream it gave is listened to and cancelled
@@ -225,15 +233,7 @@ abstract class TransportWSServer {
     if (result is Stream) {
       operation.subscription = result.listen(
         (event) {
-          if (operation.isActive(this, id)) {
-            _send(
-              TransportWSMessage(
-                TransportWSMessage.next,
-                id: id,
-                payload: event,
-              ),
-            );
-          }
+          if (operation.isActive(this, id)) _sendResult(id, event);
         },
         onError: (Object e) {
           if (operation.isActive(this, id)) _sendError(id, e);
@@ -244,14 +244,24 @@ abstract class TransportWSServer {
         cancelOnError: true,
       );
     } else {
+      if (_sendResult(id, {'data': result})) _complete(id);
+    }
+  }
+
+  /// Sends [result] of operation [id]. If it cannot be written as JSON, ends the
+  /// operation with an error instead, and returns `false`.
+  bool _sendResult(String id, Object? result) {
+    try {
       _send(
-        TransportWSMessage(
-          TransportWSMessage.next,
-          id: id,
-          payload: {'data': result},
-        ),
+        TransportWSMessage(TransportWSMessage.next, id: id, payload: result),
       );
-      _complete(id);
+      return true;
+    } on JsonUnsupportedObjectError {
+      _sendError(
+        id,
+        GraphQLException.fromMessage('The result cannot be written as JSON.'),
+      );
+      return false;
     }
   }
 
@@ -263,11 +273,9 @@ abstract class TransportWSServer {
   /// Ends operation [id] with an `error` message of [e].
   void _sendError(String id, Object e) {
     _operations.remove(id)?.cancel();
-    var errors = e is GraphQLException
-        ? e.errors.map((e) => e.toJson()).toList()
-        : [
-            {'message': e.toString()},
-          ];
+    var errors = [
+      for (var error in clientExceptionOf(e).errors) error.toJson(),
+    ];
     _send(
       TransportWSMessage(TransportWSMessage.error, id: id, payload: errors),
     );
@@ -279,8 +287,24 @@ abstract class TransportWSServer {
 
   void _closeWith(int code, String reason) {
     if (_closed) return;
-    close(code, reason);
+    close(code, _shortened(reason));
     _end();
+  }
+
+  /// The start of [reason] that fits in the 123 bytes that a WebSocket's close
+  /// reason can have. Closing with a longer one, which may hold a client's text,
+  /// would throw, and leave the connection open.
+  static String _shortened(String reason) {
+    if (utf8.encode(reason).length <= 123) return reason;
+    var out = StringBuffer();
+    var length = 0;
+    for (var rune in reason.runes) {
+      var char = String.fromCharCode(rune);
+      length += utf8.encode(char).length;
+      if (length > 120) break;
+      out.write(char);
+    }
+    return '$out...';
   }
 
   /// Stops all operations and timers, once the connection has ended.

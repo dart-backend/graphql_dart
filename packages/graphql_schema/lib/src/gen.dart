@@ -1,21 +1,37 @@
 part of 'schema.dart';
 
 /// Shorthand for generating a [GraphQLObjectType].
+///
+/// Give [lazyFields] instead of [fields] if they refer to the type itself, or to
+/// a type that refers back to it:
+///
+/// ```dart
+/// final GraphQLObjectType todoType = objectType(
+///   'Todo',
+///   lazyFields: () => [field('children', listOf(todoType))],
+/// );
+/// ```
 GraphQLObjectType objectType(
   String name, {
   String? description,
   bool isInterface = false,
   Iterable<GraphQLObjectField> fields = const [],
+  Iterable<GraphQLObjectField> Function()? lazyFields,
   Iterable<GraphQLObjectType> interfaces = const [],
   Iterable<GraphQLObjectType> subs = const [],
   String? polymorphicName,
+  bool Function(Object? value)? isTypeOf,
 }) {
   var obj = GraphQLObjectType(
     name,
     description,
     isInterface: isInterface,
     polymorphicName: polymorphicName,
-  )..fields.addAll(fields);
+    isTypeOf: isTypeOf,
+    lazyFields: lazyFields == null ? null : () => [...fields, ...lazyFields()],
+  );
+  // Reading the type's fields would create the lazy ones.
+  if (lazyFields == null) obj.fields.addAll(fields);
 
   if (interfaces.isNotEmpty == true) {
     for (var i in interfaces) {

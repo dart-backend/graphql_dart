@@ -8,6 +8,7 @@ class VariableContext extends InputValueContext<Object?> {
   /// The source tokens.
   final Token dollarToken, nameToken;
 
+  /// Creates this node from its tokens and child nodes.
   VariableContext(this.dollarToken, this.nameToken);
 
   /// The [String] value of the [nameToken].

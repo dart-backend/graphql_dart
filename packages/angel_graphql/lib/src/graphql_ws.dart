@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:graphql_parser2/graphql_parser2.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
 import 'package:graphql_server2/graphql_transport_ws.dart';
 import 'package:graphql_server2/subscriptions_transport_ws.dart' as stw;
-import 'package:stream_channel/stream_channel.dart';
 import 'package:web_socket_channel/io.dart';
+
+import 'errors.dart';
 
 /// The WebSocket subprotocol of the `graphql-transport-ws` protocol, of the
 /// `graphql-ws` library, which current clients use.
@@ -37,9 +39,16 @@ typedef GraphQLWSConnectHandler = FutureOr<bool> Function(
 ///   the client asks for none.
 ///
 /// [onConnect] decides whether to accept a connection; all are accepted by
-/// default. With `graphql-transport-ws`, a client that sends no
-/// `connection_init` within [connectionInitWaitTimeout] is disconnected.
+/// default. A client that is not accepted, or sends no `connection_init`
+/// within [connectionInitWaitTimeout], is disconnected.
 /// [keepAliveInterval] sets how often to send a keep-alive message.
+///
+/// A web page of another site can open a WebSocket with its visitor's cookies,
+/// so a connection whose `Origin` is not the host of the request is answered
+/// with status 403, unless it is one of [allowedOrigins], such as
+/// `https://app.example.com`; `*` allows all. A client that sends no `Origin`,
+/// as those that are not browsers, is accepted. Behind a proxy that changes the
+/// `Host` header, list the origin of the site itself too.
 ///
 /// See:
 /// * https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md
@@ -49,7 +58,10 @@ RequestHandler graphQLWS(
   Duration? keepAliveInterval,
   Duration connectionInitWaitTimeout = const Duration(seconds: 3),
   GraphQLWSConnectHandler? onConnect,
+  Iterable<String> allowedOrigins = const [],
 }) {
+  var allowed = {for (var origin in allowedOrigins) origin.toLowerCase()};
+
   return (req, res) async {
     if (req is! HttpRequestContext) {
       throw AngelHttpException.badRequest(
@@ -59,6 +71,18 @@ RequestHandler graphQLWS(
     if (!WebSocketTransformer.isUpgradeRequest(req.rawRequest!)) {
       throw AngelHttpException.badRequest(
         message: 'The `graphQLWS` endpoint only accepts WebSockets.',
+      );
+    }
+
+    var headers = req.rawRequest!.headers;
+    var origin = headers.value('origin')?.toLowerCase();
+    if (origin != null &&
+        !allowed.contains('*') &&
+        !allowed.contains(origin) &&
+        Uri.tryParse(origin)?.authority !=
+            headers.value('host')?.toLowerCase()) {
+      throw AngelHttpException.forbidden(
+        message: 'WebSockets of the origin "$origin" are not allowed.',
       );
     }
 
@@ -80,40 +104,39 @@ RequestHandler graphQLWS(
         );
       },
     );
-    var channel = IOWebSocketChannel(socket);
-    var text = _textChannel(channel);
     var run = _Runner(graphQL, req, res);
+    try {
+      var channel = IOWebSocketChannel(socket);
+      var text = textChannel(channel);
 
-    if (socket.protocol == graphQLTransportWSProtocol) {
-      var server = _TransportWSServer(
-        text,
-        run,
-        onConnect,
-        close: (code, reason) => channel.sink.close(code, reason),
-        connectionInitWaitTimeout: connectionInitWaitTimeout,
-        keepAliveInterval: keepAliveInterval,
-      );
-      await server.done;
-    } else {
-      var server = _LegacyServer(
-        stw.RemoteClient(text),
-        run,
-        onConnect,
-        keepAliveInterval,
-      );
-      await server.done;
+      if (socket.protocol == graphQLTransportWSProtocol) {
+        var server = _TransportWSServer(
+          text,
+          run,
+          onConnect,
+          close: (code, reason) => channel.sink.close(code, reason),
+          connectionInitWaitTimeout: connectionInitWaitTimeout,
+          keepAliveInterval: keepAliveInterval,
+        );
+        await server.done;
+      } else {
+        var server = _LegacyServer(
+          stw.RemoteClient(text),
+          run,
+          onConnect,
+          keepAliveInterval: keepAliveInterval,
+          connectionInitWaitTimeout: connectionInitWaitTimeout,
+        );
+        await server.done;
+      }
+    } finally {
+      // Resolvers may still use what the shutdown hooks of the request release,
+      // which run when it is closed; that is left to those that detach a
+      // response.
+      await run.done();
+      await req.close();
     }
   };
-}
-
-/// The text messages of [webSocket], written to it one by one rather than
-/// piped with `addStream`, which would keep its sink from being closed with
-/// a close code.
-StreamChannel<String> _textChannel(IOWebSocketChannel webSocket) {
-  var outgoing = StreamController<String>();
-  outgoing.stream.listen(webSocket.sink.add);
-  webSocket.sink.done.whenComplete(outgoing.close);
-  return StreamChannel(webSocket.stream.cast<String>(), outgoing.sink);
 }
 
 /// Runs the operations of the WebSocket of [req].
@@ -124,17 +147,100 @@ class _Runner {
 
   _Runner(this.graphQL, this.req, this.res);
 
+  /// What is running: operations, until their subscriptions are cancelled or
+  /// done, and `onConnect`.
+  final _running = <Future<void>>{};
+
+  /// Completes when nothing is running.
+  Future<void> done() async {
+    while (_running.isNotEmpty) {
+      await Future.wait([..._running]);
+    }
+  }
+
+  Future<T> _track<T>(Future<T> future) {
+    late Future<void> running;
+    running = future
+        .then<void>((_) {}, onError: (_) {})
+        .whenComplete(() => _running.remove(running));
+    _running.add(running);
+    return future;
+  }
+
+  /// [events], tracked until they are done, or their cancellation is.
+  Stream<T> _trackEvents<T>(Stream<T> events) {
+    var ended = Completer<void>();
+    _track(ended.future);
+    late StreamSubscription<T> subscription;
+    var controller = StreamController<T>(sync: true);
+    controller
+      ..onListen = () {
+        subscription = events.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+      }
+      ..onPause = (() => subscription.pause())
+      ..onResume = (() => subscription.resume())
+      // Also called once the events are done.
+      ..onCancel = () => subscription.cancel().whenComplete(ended.complete);
+    return controller.stream;
+  }
+
   Future<Object?> call(
     String query,
     Map<String, dynamic>? variables,
     String? operationName,
-  ) => graphQL.parseAndExecute(
-    query,
-    operationName: operationName,
-    sourceUrl: 'input',
-    globalVariables: {'__requestctx': req, '__responsectx': res},
-    variableValues: variables ?? const {},
-  );
+  ) => _track(_run(query, variables, operationName));
+
+  Future<Object?> _run(
+    String query,
+    Map<String, dynamic>? variables,
+    String? operationName,
+  ) async {
+    try {
+      var result = await graphQL.parseAndExecute(
+        query,
+        operationName: operationName,
+        sourceUrl: 'input',
+        globalVariables: {'__requestctx': req, '__responsectx': res},
+        variableValues: variables ?? const {},
+      );
+      return result is Stream<Map<String, dynamic>>
+          ? _trackEvents(eventsForClient(req, result))
+          : result;
+    } on GraphQLException catch (e) {
+      throw exceptionForClient(req, e);
+    } on SyntaxError {
+      rethrow;
+    } catch (e, st) {
+      logError(req, e, st);
+      rethrow;
+    }
+  }
+
+  /// Whether [onConnect] accepts the connection; what it throws is logged, but
+  /// an [AngelHttpException] is given to the client.
+  Future<bool> connect(GraphQLWSConnectHandler? onConnect, Map? payload) =>
+      _track(_connect(onConnect, payload));
+
+  Future<bool> _connect(
+    GraphQLWSConnectHandler? onConnect,
+    Map? payload,
+  ) async {
+    if (onConnect == null) return true;
+    try {
+      return await onConnect(req, payload);
+    } on AngelHttpException catch (e) {
+      throw GraphQLException.fromMessage(e.message);
+    } on GraphQLException {
+      rethrow;
+    } catch (e, st) {
+      logError(req, e, st);
+      rethrow;
+    }
+  }
 }
 
 class _TransportWSServer extends TransportWSServer {
@@ -152,7 +258,7 @@ class _TransportWSServer extends TransportWSServer {
 
   @override
   FutureOr<bool> onConnect(Map<String, dynamic>? payload) =>
-      connect?.call(run.req, payload) ?? true;
+      run.connect(connect, payload);
 
   @override
   Future<Object?> onSubscribe(
@@ -171,13 +277,14 @@ class _LegacyServer extends stw.Server {
   _LegacyServer(
     super.client,
     this.run,
-    this.connect,
-    Duration? keepAliveInterval,
-  ) : super(keepAliveInterval: keepAliveInterval);
+    this.connect, {
+    super.keepAliveInterval,
+    super.connectionInitWaitTimeout,
+  });
 
   @override
   FutureOr<bool> onConnect(stw.RemoteClient client, [Map? connectionParams]) =>
-      connect?.call(run.req, connectionParams) ?? true;
+      run.connect(connect, connectionParams);
 
   @override
   Future<stw.GraphQLResult> onOperation(
@@ -189,7 +296,7 @@ class _LegacyServer extends stw.Server {
     try {
       return stw.GraphQLResult(await run(query, variables, operationName));
     } on GraphQLException catch (e) {
-      return stw.GraphQLResult(null, errors: e.errors);
+      return stw.GraphQLResult(e.data, errors: e.errors);
     }
   }
 }

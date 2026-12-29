@@ -14,11 +14,11 @@ It replaces `convertDartType`, which was removed from `package:graphql_server2` 
 
 ```yaml
 dependencies:
-  graphql_schema2: ^8.0.0
+  graphql_schema2: ^9.0.0
 
 dev_dependencies:
   build_runner: ^2.7.0
-  graphql_generator2: ^8.0.0
+  graphql_generator2: ^9.0.0
 ```
 
 ## Usage
@@ -53,14 +53,15 @@ This generates `todoItemGraphQLType`, a `GraphQLObjectType` with a field for eac
 final GraphQLObjectType todoItemGraphQLType = objectType(
   'TodoItem',
   isInterface: false,
+  isTypeOf: instanceOf<TodoItem>(),
   interfaces: [],
-  fields: [
+  lazyFields: () => [
     field<dynamic, dynamic>(
       'id',
       graphQLId,
       resolve: (obj, _) => obj is TodoItem
           ? obj.id
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "id" of "TodoItem" from a value of type ${obj.runtimeType}: expected a Map or an instance of TodoItem.',
@@ -71,7 +72,7 @@ final GraphQLObjectType todoItemGraphQLType = objectType(
 );
 ```
 
-So a resolver can return either a `TodoItem` or a `Map` with the same fields. A `Map` is read by key before the resolver runs, so a type's resolvers apply only to objects; any other value is a GraphQL error naming the field.
+So a resolver can return either a `TodoItem` or a `Map` with the same fields. A `Map` is read by key, and a field it does not have is `null`; any other value is a GraphQL error naming the field.
 
 Complete example: [`example/main.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/graphql_generator/example/main.dart)
 
@@ -80,15 +81,15 @@ Complete example: [`example/main.dart`](https://github.com/dart-backend/graphql_
 The type of a field is inferred from its Dart type:
 
 * `String`, `int`, `double`, `bool` and `DateTime` are `String`, `Int`, `Float`, `Boolean` and `Date`;
-* a class or enum annotated with `@graphQLClass` is its generated type, such as `todoGraphQLType` of `Todo`;
+* a class or enum annotated with `@graphQLClass` is its generated type, such as `todoGraphQLType` of `Todo`, and a subclass without the annotation is that of the annotated superclass;
 * a `List` or other `Iterable` is a list of its item type;
 * the `id` of a [`Model`](https://pub.dev/packages/angel3_model) is an `ID`.
 
-To set the type of a field yourself, give the name of a top-level `GraphQLType` with `@GraphQLDocumentation(typeName: #myType)`. An enum field resolves to its Dart value, which its GraphQL enum type outputs as its name, so `typeName` can point to an `enumType` whose names differ from the Dart names.
+To set the type of a field yourself, give the name of a top-level `GraphQLType` with `@GraphQLDocumentation(typeName: #myType)`, or a function that returns it with `@GraphQLDocumentation(type: myTypeFunction)`. An enum field resolves to its Dart value, which its GraphQL enum type outputs as its name, so `typeName` can point to an `enumType` whose names differ from the Dart names.
 
 ## Documentation and deprecation
 
-A field's description comes from its doc comment, or from `@GraphQLDocumentation(description: ...)`, and a class's likewise. `@Deprecated('...')` marks a field deprecated, with its message as the reason.
+A field's description comes from its doc comment, or from `@GraphQLDocumentation(description: ...)`, and those of a class, an enum or an enum value likewise. `@Deprecated('...')` marks a field or enum value deprecated, with its message as the reason.
 
 ## Fields left out
 
@@ -120,4 +121,6 @@ abstract class TodoEntity extends Model {
 
 Run the builder of `angel3_serialize_generator` too: it generates the `Todo` class, and this builder `todoGraphQLType`, with the fields `id`, `created_at`, `updated_at`, `text` and `is_complete`. Resolvers can return `Todo` models or the maps of `toJson()`.
 
-See the [change log](https://pub.dev/packages/graphql_generator2/changelog) for what changed in 8.0.0.
+## Upgrading
+
+Run `dart run build_runner build` again after upgrading to 9.0.0: `graphql_server2` 9.1.0 needs the new resolvers, and unions and interfaces the new `isTypeOf`. See the [change log](https://pub.dev/packages/graphql_generator2/changelog) for the other changes.

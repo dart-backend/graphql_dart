@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:recase/recase.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
@@ -11,15 +13,33 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
   var typeType = _reflectSchemaTypes()!;
   var directiveType = _reflectDirectiveType();
 
-  Set<GraphQLType?>? allTypeSet;
+  // One type of each name. A restricted one, such as graphQLPositiveInt, has
+  // the name of the built-in type, which is listed instead.
+  late final typesByName = () {
+    var byName = <String, GraphQLType>{};
+    for (var type in allTypes.nonNulls) {
+      if (type.name case var name?) byName.putIfAbsent(name, () => type);
+    }
+    for (var type in [
+      graphQLBoolean,
+      graphQLString,
+      graphQLId,
+      graphQLFloat,
+      graphQLInt,
+    ]) {
+      byName[type.name!] = type;
+    }
+    return byName;
+  }();
 
   var schemaType = objectType(
     '__Schema',
     fields: [
+      field('description', graphQLString, resolve: (_, _) => null),
       field(
         'types',
         listOf(typeType),
-        resolve: (_, _) => allTypeSet ??= allTypes.toSet(),
+        resolve: (_, _) => typesByName.values.toList(),
       ),
       field('queryType', typeType, resolve: (_, _) => schema.queryType),
       field('mutationType', typeType, resolve: (_, _) => schema.mutationType),
@@ -31,8 +51,10 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
       field(
         'directives',
         listOf(directiveType),
-        resolve: (_, _) =>
-            schema.directiveTypes, // TODO: Actually fetch directives
+        resolve: (_, _) => {
+          for (var type in [...builtInDirectives, ...?schema.directiveTypes])
+            type.name: type,
+        }.values.toList(),
       ),
     ],
   );
@@ -60,26 +82,54 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
       '__type',
       typeType,
       inputs: [GraphQLFieldInput('name', graphQLString.nonNullable())],
-      resolve: (_, args) {
-        var name = args['name'] as String?;
-        return allTypes.firstWhere(
-          (t) => t!.name == name,
-          orElse: () => throw GraphQLException.fromMessage(
-            'No type named "$name" exists.',
-          ),
-        );
-      },
+      resolve: (_, args) => typesByName[args['name']],
     ),
   ];
 
   fields.addAll(schema.queryType!.fields);
 
   return GraphQLSchema(
-    queryType: objectType(schema.queryType!.name, fields: fields),
+    queryType: objectType(
+      schema.queryType!.name,
+      description: schema.queryType!.description,
+      polymorphicName: schema.queryType!.polymorphicName,
+      fields: fields,
+    ),
     mutationType: schema.mutationType,
     subscriptionType: schema.subscriptionType,
+    directiveTypes: schema.directiveTypes,
   );
 }
+
+/// The directives that requests can use with any schema: `@skip`, `@include`
+/// and `@jsonpath`.
+final List<GraphQLDirectiveType> builtInDirectives = [
+  for (var (name, description) in [
+    ('skip', 'Leaves out this field or fragment if the argument is true.'),
+    (
+      'include',
+      'Includes this field or fragment only if the argument is true.',
+    ),
+  ])
+    GraphQLDirectiveType(
+      name,
+      description: description,
+      locations: {
+        DirectiveLocation.field,
+        DirectiveLocation.fragmentSpread,
+        DirectiveLocation.inlineFragment,
+      },
+      inputFields: [inputField('if', graphQLBoolean.nonNullable())],
+    ),
+  GraphQLDirectiveType(
+    'jsonpath',
+    description:
+        'Reads the variable from the result of an earlier field, such as '
+        r'`$.create.id`.',
+    locations: {DirectiveLocation.variableDefinition},
+    inputFields: [inputField('path', graphQLString.nonNullable())],
+  ),
+];
 
 GraphQLObjectType? _typeType;
 
@@ -121,7 +171,7 @@ GraphQLObjectType? _reflectSchemaTypes() {
         listOf(_reflectSchemaTypes()!.nonNullable()),
         resolve: (type, _) {
           if (type is GraphQLObjectType && type.isInterface) {
-            return type.possibleTypes;
+            return type.possibleTypes.where((t) => !t.isInterface).toList();
           } else if (type is GraphQLUnionType) {
             return type.possibleTypes;
           } else {
@@ -184,6 +234,8 @@ GraphQLObjectType _createTypeType() {
   return objectType(
     '__Type',
     fields: [
+      field('specifiedByURL', graphQLString, resolve: (_, _) => null),
+      field('isOneOf', graphQLBoolean, resolve: (_, _) => false),
       field(
         'name',
         graphQLString,
@@ -262,6 +314,13 @@ GraphQLObjectType _createTypeType() {
       field(
         'inputFields',
         listOf(inputValueType.nonNullable()),
+        inputs: [
+          GraphQLFieldInput(
+            'includeDeprecated',
+            graphQLBoolean,
+            defaultValue: false,
+          ),
+        ],
         resolve: (obj, _) {
           if (obj is GraphQLInputObjectType) {
             return obj.inputFields;
@@ -311,6 +370,13 @@ GraphQLObjectType _createFieldType() {
       field(
         'args',
         listOf(inputValueType.nonNullable()).nonNullable(),
+        inputs: [
+          GraphQLFieldInput(
+            'includeDeprecated',
+            graphQLBoolean,
+            defaultValue: false,
+          ),
+        ],
         resolve: (f, _) => (f as GraphQLObjectField).inputs,
       ),
     ],
@@ -333,20 +399,38 @@ T? _fetchFromInputValue<T>(
   }
 }
 
-dynamic _def(dynamic f, dynamic Function(dynamic) serializer) {
-  final val = f.defaultValue;
+/// The default value of an input as a GraphQL literal, which clients parse.
+String? _defaultLiteral(GraphQLType type, Object? value) =>
+    value == null ? null : _literal(type, type.serialize(value));
 
-  if (val != null) {
-    return serializer(val)?.toString();
-  }
+/// The GraphQL literal of [value], a serialized value of [type].
+String _literal(GraphQLType? type, Object? value) => switch ((type, value)) {
+  (_, null) => 'null',
+  (GraphQLNonNullableType(:var ofType), _) => _literal(ofType, value),
+  (GraphQLEnumType(), _) => '$value',
+  (_, List list) =>
+    '[${list.map((v) => _literal(type is GraphQLListType ? type.ofType : null, v)).join(', ')}]',
+  (_, Map map) =>
+    '{${map.entries.map((e) => '${e.key}: ${_literal(_inputFieldType(type, e.key), e.value)}').join(', ')}}',
+  (_, num() || bool()) => '$value',
+  _ => json.encode('$value'),
+};
 
-  return null;
-}
+GraphQLType? _inputFieldType(GraphQLType? type, Object? name) =>
+    type is GraphQLInputObjectType
+    ? type.inputFields.firstWhereOrNull((f) => f.name == name)?.type
+    : null;
 
 GraphQLObjectType _reflectInputValueType() {
   return _inputValueType ??= objectType(
     '__InputValue',
     fields: [
+      field(
+        'isDeprecated',
+        graphQLBoolean.nonNullable(),
+        resolve: (_, _) => false,
+      ),
+      field('deprecationReason', graphQLString, resolve: (_, _) => null),
       field(
         'name',
         graphQLString.nonNullable(),
@@ -367,8 +451,8 @@ GraphQLObjectType _reflectInputValueType() {
         graphQLString,
         resolve: (obj, _) => _fetchFromInputValue(
           obj,
-          (f) => _def(f, f.type.serialize),
-          (f) => _def(f, f.type.serialize),
+          (f) => _defaultLiteral(f.type, f.defaultValue),
+          (f) => _defaultLiteral(f.type, f.defaultValue),
         ),
       ),
     ],
@@ -389,6 +473,11 @@ GraphQLObjectType _reflectDirectiveType() {
     '__Directive',
     fields: [
       field(
+        'isRepeatable',
+        graphQLBoolean.nonNullable(),
+        resolve: (_, _) => false,
+      ),
+      field(
         'name',
         graphQLString.nonNullable(),
         resolve: (obj, _) => (obj as GraphQLDirectiveType).name,
@@ -408,6 +497,13 @@ GraphQLObjectType _reflectDirectiveType() {
       field(
         'args',
         listOf(inputValueType.nonNullable()).nonNullable(),
+        inputs: [
+          GraphQLFieldInput(
+            'includeDeprecated',
+            graphQLBoolean,
+            defaultValue: false,
+          ),
+        ],
         resolve: (obj, _) => (obj as GraphQLDirectiveType).inputFields,
       ),
     ],
@@ -444,6 +540,7 @@ GraphQLObjectType _reflectEnumValueType() {
   );
 }
 
+/// All types [schema] refers to, and [specifiedTypes] with theirs.
 List<GraphQLType?> fetchAllTypes(
   GraphQLSchema schema,
   List<GraphQLType?> specifiedTypes,
@@ -460,18 +557,28 @@ List<GraphQLType?> fetchAllTypes(
     data.add(schema.subscriptionType);
   }
 
+  for (var directive
+      in schema.directiveTypes ?? const <GraphQLDirectiveType>[]) {
+    data.addAll(directive.inputFields.map((field) => field.type));
+  }
+
   return CollectTypes(data).types.toList();
 }
 
+/// Collects the types that some types refer to, themselves included.
 class CollectTypes {
+  /// The types found.
   Set<GraphQLType?> traversedTypes = {};
 
+  /// The types found; the same as [traversedTypes].
   Set<GraphQLType?> get types => traversedTypes;
 
+  /// Collects from each of [types].
   CollectTypes(Iterable<GraphQLType?> types) {
     types.forEach(_fetchAllTypesFromType);
   }
 
+  /// Collects from one object [type].
   CollectTypes.fromRootObject(GraphQLObjectType type) {
     _fetchAllTypesFromObject(type);
   }

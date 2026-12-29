@@ -35,6 +35,7 @@ class GraphQLFieldInput<Value, Serialized> {
     }
   }
 
+  /// Creates an argument of [type], which must be an input type.
   GraphQLFieldInput(
     this.name,
     this.type, {
@@ -44,7 +45,7 @@ class GraphQLFieldInput<Value, Serialized> {
   }) {
     assert(
       _isInputTypeOrScalar(type),
-      'All inputs to a GraphQL field must either be scalar types, or explicitly marked as INPUT_OBJECT. Call `GraphQLObjectType.asInputObject()` on any object types you are passing as inputs to a field.',
+      'All inputs to a GraphQL field must either be scalar types, or explicitly marked as INPUT_OBJECT. Call `GraphQLObjectType.coerceToInputObject()` on any object types you are passing as inputs to a field.',
     );
   }
 

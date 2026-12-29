@@ -12,6 +12,7 @@ class SelectionSetContext extends Node {
   /// The selections to be applied.
   List<SelectionContext> selections = [];
 
+  /// Creates this node from its tokens and child nodes.
   SelectionSetContext(this.lBraceToken, this.rBraceToken);
 
   /// A synthetic [SelectionSetContext] produced from a set of [selections].
@@ -19,13 +20,8 @@ class SelectionSetContext extends Node {
       _MergedSelectionSetContext;
 
   @override
-  FileSpan? get span {
-    var out = selections.fold<FileSpan?>(
-      lBraceToken!.span,
-      (out, s) => out!.expand(s.span!),
-    )!;
-    return out.expand(rBraceToken!.span!);
-  }
+  // Not of what is in between, which would be walked at each level.
+  FileSpan? get span => lBraceToken!.span!.expand(rBraceToken!.span!);
 }
 
 class _MergedSelectionSetContext extends SelectionSetContext {

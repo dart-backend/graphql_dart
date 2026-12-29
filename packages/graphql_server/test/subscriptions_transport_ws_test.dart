@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
@@ -12,18 +13,21 @@ class _Server extends Server {
 
   /// Completes when connections may be accepted, if given.
   final Future<void>? accepting;
+  final bool accept;
 
   _Server(
     super.client,
     this.graphQL, {
     this.accepting,
+    this.accept = true,
     super.keepAliveInterval,
+    super.connectionInitWaitTimeout,
   });
 
   @override
   Future<bool> onConnect(RemoteClient client, [Map? connectionParams]) async {
     await accepting;
-    return true;
+    return accept;
   }
 
   @override
@@ -42,7 +46,7 @@ class _Server extends Server {
         ),
       );
     } on GraphQLException catch (e) {
-      return GraphQLResult(null, errors: e.errors);
+      return GraphQLResult(e.data, errors: e.errors);
     }
   }
 }
@@ -75,6 +79,7 @@ void main() {
         'Query',
         fields: [
           field('hello', graphQLString, resolve: (_, _) => 'world'),
+          field('data', graphQLString, resolve: (_, _) => 'mine'),
           field(
             'boom',
             graphQLString,
@@ -264,10 +269,18 @@ void main() {
   });
 
   test('an operation that throws is answered with errors', () async {
-    start('1', '{ boom }');
+    start('1', '{ hello boom }');
     var data = await next();
     expect(data['type'], 'data');
-    expect(data['payload']['errors'], isNotEmpty);
+    expect(data['payload'], {
+      'errors': [
+        allOf(
+          containsPair('path', ['boom']),
+          containsPair('message', 'Internal server error'),
+        ),
+      ],
+      'data': {'hello': 'world', 'boom': null},
+    });
     expect(await next(), {'type': 'complete', 'id': '1'});
   });
 
@@ -325,5 +338,97 @@ void main() {
     accepting.complete();
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(received, isEmpty);
+  });
+
+  test('a field named data is kept', () async {
+    start('1', '{ data }');
+    expect((await next())['payload'], {
+      'data': {'data': 'mine'},
+    });
+  });
+
+  test('a start sent while onConnect runs is served after it', () async {
+    var accepting = Completer<void>();
+    var channel = StreamChannelController<Map>();
+    _Server(
+      RemoteClient.withoutJson(channel.local),
+      graphQL,
+      accepting: accepting.future,
+    );
+    var received = <Object?>[];
+    channel.foreign.stream.listen((m) => received.add(m['type']));
+    channel.foreign.sink
+      ..add({'type': 'connection_init'})
+      ..add({
+        'id': '1',
+        'type': 'start',
+        'payload': {'query': '{ hello }'},
+      });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(received, isEmpty);
+    accepting.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(received, ['connection_ack', 'data', 'complete']);
+    await channel.foreign.sink.close();
+  });
+
+  test('messages after connection_terminate are dropped', () async {
+    channel.foreign.sink.add({'type': 'connection_terminate'});
+    await server.done.timeout(const Duration(seconds: 3));
+    // The test fails on an uncaught error.
+    channel.foreign.sink.add({'type': 'connection_terminate'});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  });
+
+  test('a RemoteClient sends an error for what is not JSON', () async {
+    var text = StreamChannelController<String>();
+    var client = RemoteClient(text.local);
+    var sent = text.foreign.stream.first;
+    client.sink.add(
+      OperationMessage(
+        OperationMessage.gqlData,
+        id: '1',
+        payload: {'data': double.infinity},
+      ),
+    );
+    var message = json.decode(await sent) as Map;
+    expect(message, containsPair('id', '1'));
+    expect(
+      message['payload']['errors'][0]['message'],
+      contains('cannot be written as JSON'),
+    );
+  });
+
+  group('closes the connection, after telling why,', () {
+    Future<List<Object?>> all(StreamChannelController<String> channel) =>
+        channel.foreign.stream
+            .map((text) => (json.decode(text) as Map)['type'])
+            .toList()
+            .timeout(const Duration(seconds: 3));
+
+    test('when onConnect rejects it', () async {
+      var channel = StreamChannelController<String>();
+      var server = _Server(
+        RemoteClient(textChannel(channel.local)),
+        graphQL,
+        accept: false,
+      );
+      channel.foreign.sink
+        ..add('{"type":"connection_init"}')
+        ..add('{"type":"start","id":"1","payload":{"query":"{ a }"}}');
+      expect(await all(channel), ['connection_error']);
+      await server.done.timeout(const Duration(seconds: 3));
+    });
+
+    test('when no connection_init comes in time', () async {
+      var channel = StreamChannelController<String>();
+      var server = _Server(
+        RemoteClient(textChannel(channel.local)),
+        graphQL,
+        connectionInitWaitTimeout: const Duration(milliseconds: 20),
+      );
+      expect(await all(channel), ['connection_error']);
+      await server.done.timeout(const Duration(seconds: 3));
+    });
   });
 }

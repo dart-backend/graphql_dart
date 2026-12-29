@@ -2,16 +2,31 @@ import 'dart:async';
 
 import 'package:graphql_schema2/graphql_schema2.dart';
 
+import '../client_exception.dart';
 import 'remote_client.dart';
 import 'transport.dart';
 
+/// The server side of one connection of Apollo's older
+/// `subscriptions-transport-ws` protocol.
+///
+/// Extend it, and implement [onConnect] and [onOperation].
 abstract class Server {
+  /// The client of the connection.
   final RemoteClient client;
+
+  /// How often to send a keep-alive message once connected, if at all.
   final Duration? keepAliveInterval;
+
+  /// How long to wait for a `connection_init` before closing the connection;
+  /// forever, if `null`.
+  final Duration? connectionInitWaitTimeout;
   final Completer _done = Completer();
   StreamSubscription<OperationMessage>? _sub;
   bool _init = false, _ended = false;
-  Timer? _timer;
+
+  /// Completes when the running [onConnect] is done.
+  Completer<void>? _connecting;
+  Timer? _timer, _initTimer;
 
   /// The running operations, by id, so that `stop` and the end of the
   /// connection can cancel them.
@@ -20,16 +35,30 @@ abstract class Server {
   /// Completes when the connection has ended, also when it failed.
   Future get done => _done.future;
 
-  Server(this.client, {this.keepAliveInterval}) {
+  /// Starts serving [client].
+  Server(
+    this.client, {
+    this.keepAliveInterval,
+    this.connectionInitWaitTimeout,
+  }) {
+    if (connectionInitWaitTimeout case var timeout?) {
+      _initTimer = Timer(
+        timeout,
+        () => _reject('The connection was not initialised in time.'),
+      );
+    }
     _sub = client.stream.listen(
       (msg) async {
-        if ((msg.type == OperationMessage.gqlConnectionInit) && !_init) {
+        if (msg.type == OperationMessage.gqlConnectionInit) {
+          if (_init || _connecting != null) return;
+          _initTimer?.cancel();
+          var connecting = _connecting = Completer<void>();
           try {
             Map? connectionParams;
             if (msg.payload is Map) {
               connectionParams = msg.payload as Map?;
             } else if (msg.payload != null) {
-              throw FormatException(
+              throw GraphQLException.fromMessage(
                 '${msg.type} payload must be a map (object).',
               );
             }
@@ -54,13 +83,22 @@ abstract class Server {
               });
             }
           } catch (e) {
-            if (e == false) {
-              _reportError('The connection was rejected.');
-            } else {
-              _reportError(e.toString());
-            }
+            await _reject(
+              e == false
+                  ? 'The connection was rejected.'
+                  : clientExceptionOf(e).errors.map((e) => e.message).join(' '),
+            );
+          } finally {
+            _connecting = null;
+            connecting.complete();
           }
-        } else if (_init) {
+          return;
+        }
+
+        // Clients send operations without waiting for the connection to be
+        // acknowledged, which takes as long as onConnect does.
+        await _connecting?.future;
+        if (_init && !_ended) {
           if (msg.type == OperationMessage.gqlStart) {
             await _start(msg);
           } else if (msg.type == OperationMessage.gqlStop) {
@@ -130,7 +168,7 @@ abstract class Server {
       );
     } catch (e) {
       if (!_isActive(id, operation)) return;
-      _send(id, operation, {'errors': _errorsOf(e)});
+      _send(id, operation, _responseOf(e));
       return _finish(id, operation);
     }
     if (!_isActive(id, operation)) {
@@ -146,13 +184,12 @@ abstract class Server {
     if (result.errors.isNotEmpty) {
       _send(id, operation, {
         'errors': result.errors.map((e) => e.toJson()).toList(),
+        'data': ?data,
       });
       return _finish(id, operation);
     }
 
-    if (data is Map && data.keys.length == 1 && data.containsKey('data')) {
-      data = data['data'];
-    }
+    if (data is Map && data['data'] is Stream) data = data['data'];
 
     if (data is Stream) {
       operation.subscription = data.listen(
@@ -165,7 +202,7 @@ abstract class Server {
           );
         },
         onError: (Object e) {
-          _send(id, operation, {'errors': _errorsOf(e)});
+          _send(id, operation, _responseOf(e));
           _finish(id, operation);
         },
         onDone: () => _finish(id, operation),
@@ -182,12 +219,8 @@ abstract class Server {
   bool _isActive(String id, _Operation operation) =>
       !_ended && identical(_operations[id], operation);
 
-  /// The JSON errors of [e]: those of a [GraphQLException], or its message.
-  List<Map<String, dynamic>> _errorsOf(Object e) => e is GraphQLException
-      ? e.errors.map((e) => e.toJson()).toList()
-      : [
-          {'message': e.toString()},
-        ];
+  /// The response of [e], without the message of an internal error.
+  Map<String, dynamic> _responseOf(Object e) => clientExceptionOf(e).toJson();
 
   void _send(String id, _Operation operation, Object? payload) {
     if (_isActive(id, operation)) {
@@ -218,12 +251,21 @@ abstract class Server {
     if (_ended) return;
     _ended = true;
     _timer?.cancel();
+    _initTimer?.cancel();
     for (var operation in _operations.values) {
       operation.cancel();
     }
     _operations.clear();
     await _sub?.cancel();
     if (!_done.isCompleted) _done.complete();
+  }
+
+  /// Tells the client why it is not accepted, and closes the connection.
+  Future<void> _reject(String message) async {
+    if (_ended) return;
+    _reportError(message);
+    await _end();
+    client.close();
   }
 
   void _reportError(String message) {
@@ -235,8 +277,18 @@ abstract class Server {
     );
   }
 
+  /// Decides whether to accept the connection, given the payload of its
+  /// `connection_init`, such as credentials.
+  ///
+  /// If it returns `false` or throws, the client is told, and the connection is
+  /// closed.
   FutureOr<bool> onConnect(RemoteClient client, [Map? connectionParams]);
 
+  /// Runs an operation. The data of the result may be a [Stream], for a
+  /// subscription.
+  ///
+  /// If it throws anything but a [GraphQLException], the client is only told
+  /// that there was an internal error: catch and log it here.
   FutureOr<GraphQLResult> onOperation(
     String? id,
     String query, [

@@ -1,36 +1,51 @@
 # Change Log
 
+## 9.0.0
+
+### Breaking changes in 9.0.0
+
+* **Breaking:** Empty braces or parentheses, `{ }` for a selection set and `()` for arguments or variable definitions, are a syntax error.
+* **Breaking:** So is a document nested more than 500 levels deep. Set the new `maxDepth` of `Parser` for another limit.
+
+### New in 9.0.0
+
+* Requires Dart 3.14 or later.
+* The whole public API is documented.
+
+### Fixes in 9.0.0
+
+* **Performance:** Deeply nested documents are parsed in linear time.
+* **Strings:** Very long strings no longer overflow the stack.
+
 ## 8.0.0
 
 ### Breaking changes in 8.0.0
 
-* **Breaking:** `InlineFragmentContext.typeCondition` and `onToken` are nullable, as an inline fragment's type condition is optional.
-* **Breaking:** `InlineFragmentContext` and `FragmentSpreadContext` use the `Directives` mixin, so code can read their directives the same way as a field's.
-* **Breaking:** Leftover tokens after the last definition are reported as a syntax error.
-* **Breaking:** Integers with leading zeros, such as `007`, and numbers followed directly by a digit, `.` or letter are rejected.
-* **Breaking:** Block strings keep backslashes and are not trimmed. Their value is computed as in the GraphQL spec: common indentation and leading and trailing blank lines are removed.
-* **Breaking:** A number with a fractional part or exponent is a `double`, so `1e3` is `1000.0`, not the `int` `1000`. An integer too large for an `int` is a `double` too.
-* **Breaking:** A `"..."` string cannot hold a line break or a control character other than a tab. An unclosed string is reported as "Unterminated string." (or "Unterminated block string."), and one closed on its line with an invalid escape or character as "Invalid escape sequence or character in string.", at its opening quote, instead of running on to the next quote.
+* **Breaking:** `InlineFragmentContext.typeCondition` and `onToken` are nullable.
+* **Breaking:** `InlineFragmentContext` and `FragmentSpreadContext` use the `Directives` mixin, as fields do.
+* **Breaking:** Tokens left over after the last definition are a syntax error.
+* **Breaking:** Integers with leading zeros (`007`), and numbers followed directly by a digit, `.` or letter, are rejected.
+* **Breaking:** Block strings follow the spec: backslashes are kept, and common indentation and outer blank lines removed.
+* **Breaking:** A number with a fraction or exponent, or too large for an `int`, is a `double`.
+* **Breaking:** A `"..."` string cannot hold a line break or a control character other than a tab.
 * **Breaking:** A fragment cannot be named `on`.
-* **Breaking:** A variable's default value cannot use a variable, such as `$a: Int = $b`.
-* **Breaking:** `BooleanValueContext.localValueCache` is removed. It was never read.
+* **Breaking:** A variable's default value cannot use a variable.
+* **Breaking:** `BooleanValueContext.localValueCache` is removed.
 
 ### New in 8.0.0
 
-* `DirectiveContext.arguments` lists all of a directive's arguments; `argument` is the first of them.
+* `DirectiveContext.arguments` lists all of a directive's arguments; `argument` is the first.
+* `Parser.eatCommas` is deprecated, as the lexer skips commas.
 
 ### Fixes in 8.0.0
 
-* **Directives:** A directive with several arguments, such as `@dir(x: 1, y: 2)`, is parsed.
-* **Fragments:** An inline fragment without a type condition, such as `... @include(if: $x) { a }`, is parsed.
-* **Numbers:** Exponents with an uppercase `E` or a sign, such as `1E10` and `1E+5`, are parsed.
-* **Numbers:** Exponents are parsed exactly, so `1e19` no longer overflows to a negative number and `1.1e2` is `110.0`.
-* **Strings:** Block-string indentation counts only spaces and tabs, so other white space, such as a non-breaking space, is kept.
+* **Directives:** A directive can have several arguments.
+* **Fragments:** An inline fragment can have no type condition.
+* **Numbers:** Exponents with an uppercase `E` or a sign are parsed, and large ones no longer overflow.
+* **Strings:** A block string can contain `"`, and only spaces and tabs count as its indentation.
 * **Selections:** The span of an empty merged selection set is `null`, instead of throwing.
-* **Strings:** A block string may contain `"` characters.
-* **Errors:** An operation without a selection set reports "Missing selection set in operation definition." instead of naming a fragment definition.
+* **Errors:** Unclosed and invalid strings, and operations without a selection set, have accurate messages.
 * **Parser:** `parseFragmentSpread` restores `current` when it backtracks.
-* **Parser:** `eatCommas` is deprecated: the lexer skips commas, so it never did anything.
 
 ## 7.0.0
 

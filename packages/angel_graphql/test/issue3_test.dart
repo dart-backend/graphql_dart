@@ -49,7 +49,7 @@ void main() {
   });
 
   test('a generated type still resolves fields from a Map', () async {
-    // toJson() keeps the CompletionStatus enum value; it is output by name.
+    // toJson() writes the CompletionStatus as its index; it is output by name.
     expect(await graphQLFor(todo.toJson()).parseAndExecute(query), expected);
   });
 

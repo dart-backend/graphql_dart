@@ -2,7 +2,7 @@ name: graphql_dart
 
 publish_to: none
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 
 workspace:
   - packages/graphql_schema
@@ -14,7 +14,7 @@ workspace:
 
 
 dependencies:
-  melos: ^8.9.0
+  melos: ^8.11.0
 
 melos:
 

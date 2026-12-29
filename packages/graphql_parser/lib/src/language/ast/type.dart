@@ -19,6 +19,7 @@ class TypeContext extends Node {
   /// Whether the type is nullable.
   bool get isNullable => exclamationToken == null;
 
+  /// Creates this node from its tokens and child nodes.
   TypeContext(this.typeName, this.listType, [this.exclamationToken]) {
     assert(typeName != null || listType != null);
   }

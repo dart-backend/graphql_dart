@@ -7,7 +7,7 @@ Context for AI coding assistants working in this repository. Read this before ma
 A Dart implementation of the [GraphQL specification (June 2018)](https://graphql.github.io/graphql-spec/June2018/), maintained as a monorepo under the `dart-backend` organization (part of the Angel3 framework ecosystem). It provides a parser, a type system, a framework-agnostic execution engine, a code generator, a DataLoader port, and an Angel3 HTTP/WebSocket plugin.
 
 - Repo: https://github.com/dart-backend/graphql_dart
-- Dart SDK: `>=3.13.0 <4.0.0` (CI pins `3.13.0`)
+- Dart SDK: `>=3.14.0 <4.0.0` (CI pins `3.14.0`)
 - Tooling: Dart pub workspaces (root `pubspec.yaml`) + Melos (`melos.yaml`)
 
 ## Packages
@@ -16,12 +16,12 @@ Directory names differ from published package names; most published names carry 
 
 | Directory | Package | Version | Role |
 |---|---|---|---|
-| `packages/graphql_parser` | `graphql_parser2` | 8.0.0 | Lexer + recursive-descent parser; GraphQL AST (`*Context` classes) |
-| `packages/graphql_schema` | `graphql_schema2` | 8.0.0 | Type system: scalars, object/input/enum/union types, schema, validation, annotations |
-| `packages/graphql_server` | `graphql_server2` | 9.0.0 | Execution engine (`GraphQL` class), introspection, Apollo `subscriptions-transport-ws` |
-| `packages/graphql_generator` | `graphql_generator2` | 8.0.0 | `build_runner` builder: Dart classes → `GraphQLObjectType`s |
-| `packages/graphql_data_loader` | `graphql_data_loader2` | 8.0.0 | Port of JS `graphql/dataloader` (batching + caching); no runtime deps |
-| `packages/angel_graphql` | `angel3_graphql` | 10.0.0 | Angel3 integration: HTTP handler, WebSocket handler, GraphiQL, service resolvers |
+| `packages/graphql_parser` | `graphql_parser2` | 9.0.0 | Lexer + recursive-descent parser; GraphQL AST (`*Context` classes) |
+| `packages/graphql_schema` | `graphql_schema2` | 9.0.0 | Type system: scalars, object/input/enum/union types, schema, validation, annotations |
+| `packages/graphql_server` | `graphql_server2` | 9.1.0 | Execution engine (`GraphQL` class), introspection, Apollo `subscriptions-transport-ws` |
+| `packages/graphql_generator` | `graphql_generator2` | 9.0.0 | `build_runner` builder: Dart classes → `GraphQLObjectType`s |
+| `packages/graphql_data_loader` | `graphql_data_loader2` | 9.0.0 | Port of JS `graphql/dataloader` (batching + caching); no runtime deps |
+| `packages/angel_graphql` | `angel3_graphql` | 10.1.0 | Angel3 integration: HTTP handler, WebSocket handler, GraphiQL, service resolvers |
 
 ### Dependency graph
 
@@ -74,18 +74,17 @@ Generator usage: annotate a class with `@graphQLClass` (optionally `@GraphQLDocu
   ```
 
   Across all packages: `melos exec -- "dart analyze ."` and `melos exec -- "dart test"`. Run examples from their package directory too, as some read files relative to it (e.g. `angel_graphql/example/subscription.dart` reads `posts.json`).
-- **CI**: GitHub Actions (`.github/workflows/dart.yml`, SDK pinned to `3.13.0`) runs format, analyze and test for `graphql_schema`, `graphql_parser`, `graphql_server`, `graphql_data_loader` and `graphql_generator` only. `angel_graphql` is not checked by CI, so run its checks locally. CI fails on any `dart format` diff.
+- **CI**: GitHub Actions (`.github/workflows/dart.yml`, SDK pinned to `3.14.0`) runs format, analyze and test for every package. CI fails on any `dart format` diff.
 - **Lints**: Each package uses `package:lints/recommended.yaml`; some disable `non_constant_identifier_names` / `constant_identifier_names`.
 - **Tests**: `graphql_parser` has the most tests (one file per construct, shared helpers in `test/common.dart`), `graphql_schema` has a few, and the other packages have about one `all_test.dart` each. When fixing a reported bug, add a regression test named after the issue (see `graphql_parser/test/issue23_test.dart`).
 - **Releases**: Bump `version` in the package's `pubspec.yaml`, update sibling packages' constraints to match on a major bump, and add a `## <version>` entry to its `CHANGELOG.md` (see **Changelog**). SDK upgrades bump the min SDK in every package and the root `pubspec.yaml` together.
-- **Changelog**: Every user-facing change gets an entry in the affected package's `CHANGELOG.md`, written as plain-English statements about the package (not commit messages). Group a release's entries under `### Breaking changes in X.Y.Z` (each entry prefixed `**Breaking:**`), `### New in X.Y.Z` and `### Fixes in X.Y.Z`, in that order, omitting empty sections. Prefix each fix with a bold area label, e.g. `* **Services:** An invalid id is a 400`. See `packages/graphql_schema/CHANGELOG.md` (8.0.0) for the reference style; entries before it are flat bullet lists. Commit messages use [Conventional Commits](https://www.conventionalcommits.org/) (`type(scope): description`, `!` for breaking changes).
-
+- **Changelog**: Every user-facing change gets an entry in the affected package's `CHANGELOG.md`, written as plain-English statements about the package (not commit messages). Group a release's entries under `### Breaking changes in X.Y.Z` (each entry prefixed `**Breaking:**`), `### New in X.Y.Z` and `### Fixes in X.Y.Z`, in that order, omitting empty sections. Prefix each fix with a bold area label, e.g. `* **Services:** An invalid id is a 400`. Keep each entry to one short sentence or two; details belong in the API docs or README. See `packages/graphql_schema/CHANGELOG.md` (8.0.0) for the reference style; entries before it are flat bullet lists. Commit messages use [Conventional Commits](https://www.conventionalcommits.org/) (`type(scope): description`, `!` for breaking changes).
 
 ## Conventions
 
 - Each package uses `resolution: workspace`; don't add per-package lockfiles or `dependency_overrides` for sibling packages, since the workspace already links them.
-- Inter-package constraints use caret versions (`graphql_schema2: ^8.0.0`). When bumping a package's major version, update dependents' constraints and the root workspace together.
-- Version scheme: `graphql_parser2`, `graphql_schema2` and `graphql_generator2` are on 8.x, `graphql_server2` on 9.x and `graphql_data_loader2` on 8.x; `angel3_graphql` tracks Angel3 on 10.x.
+- Inter-package constraints use caret versions (`graphql_schema2: ^9.0.0`). When bumping a package's major version, update dependents' constraints and the root workspace together.
+- Version scheme: the `graphql_*` packages are on 9.x; `angel3_graphql` tracks Angel3 on 10.x.
 - Null safety throughout; prefer explicit types on public APIs.
 - Public API is exported from each package's top-level `lib/<package_name>.dart`; implementation lives in `lib/src/`.
 

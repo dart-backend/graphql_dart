@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_validate/server.dart';
@@ -9,17 +10,57 @@ import 'package:graphql_parser2/graphql_parser2.dart';
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:graphql_server2/graphql_server2.dart';
 
+import 'errors.dart';
+
+/// The content type of a request whose body is the query itself.
 final ContentType graphQlContentType = ContentType('application', 'graphql');
 
+/// Validates the body, or the query parameters, of a request of [graphQLHttp].
 final Validator graphQlPostBody = Validator({
   'query*': isNonEmptyString,
-  'operationName': isNonEmptyString,
+  'operationName': _isNullOrString,
   // The name it was read by before 10.0.0, still accepted.
-  'operation_name': isNonEmptyString,
+  'operation_name': _isNullOrString,
   'variables': predicate((dynamic v) => v == null || v is String || v is Map),
 });
 
+final Matcher _isNullOrString = predicate(
+  (dynamic v) => v == null || v is String,
+  'a string',
+);
+
 final RegExp _num = RegExp(r'^[0-9]+$');
+
+/// The headers that show that a browser asked the server, by a CORS preflight,
+/// before it sent a request of another site.
+const _preflightHeaders = [
+  'GraphQL-Require-Preflight',
+  // As Apollo Server names it, so clients set up for that work.
+  'Apollo-Require-Preflight',
+];
+
+/// The body of [req], which is read here as Angel parses none of this type;
+/// like Angel, it refuses one larger than [RequestContext.maxBodySize].
+Future<String> _readText(RequestContext req) async {
+  var limit = req.maxBodySize;
+  var bytes = BytesBuilder(copy: false);
+  await for (var chunk in req.body ?? const Stream<List<int>>.empty()) {
+    if (limit != null && bytes.length + chunk.length > limit) {
+      throw AngelHttpException(
+        statusCode: HttpStatus.requestEntityTooLarge,
+        message: 'Request body exceeds the limit of $limit bytes.',
+      );
+    }
+    bytes.add(chunk);
+  }
+  try {
+    return utf8.decode(bytes.takeBytes());
+  } on FormatException {
+    throw AngelHttpException.badRequest(
+      message: 'The request body is not valid UTF-8.',
+    );
+  }
+}
 
 /// Puts [file] at [path], such as `variables.files.0`, of the multipart
 /// request's [variables], replacing the `null` there.
@@ -63,14 +104,47 @@ void _setFile(Map<String, dynamic> variables, Object? path, UploadedFile file) {
   }
 }
 
+/// The JSON value of [text], the field [name] of the request.
+Object? _decode(String text, String name) {
+  try {
+    return json.decode(text);
+  } on FormatException catch (e) {
+    throw AngelHttpException.badRequest(
+      message: '"$name" is not valid JSON: ${e.message}.',
+    );
+  }
+}
+
 /// A [RequestHandler] that serves a spec-compliant GraphQL backend.
 ///
 /// Follows the guidelines listed here:
 /// https://graphql.org/learn/serving-over-http/
+///
+/// A GET request cannot run a mutation, and is answered with status 405:
+/// other sites can make a browser send one.
+///
+/// Without [onSubscription], a subscription is answered with status 400, and
+/// does not run.
+///
+/// Other sites can also make a browser send a `multipart/form-data` request, by
+/// a form, so one must have a `GraphQL-Require-Preflight` or
+/// `Apollo-Require-Preflight` header, of any value but an empty one, which a
+/// form cannot send; otherwise it is answered with status 400. Set [requirePreflight] to `false` to accept requests
+/// without it, if clients are not authenticated by cookies or anything else
+/// that browsers send by themselves.
+///
+/// A request that is malformed, such as one without a `query` or of another
+/// content type, is answered with the status of its error, mostly 400. One whose
+/// query is invalid, or fails, is answered with status 200 and its errors.
+///
+/// The client gets the message of a [GraphQLException] or [AngelHttpException]
+/// that a resolver throws. Anything else is logged, and is an "Internal server
+/// error" for the client, unless [GraphQL.showInternalErrors] is set.
 RequestHandler graphQLHttp(
   GraphQL graphQL, {
   Function(RequestContext, ResponseContext, Stream<Map<String, dynamic>>)?
   onSubscription,
+  bool requirePreflight = true,
 }) {
   return (req, res) async {
     var globalVariables = <String, dynamic>{
@@ -85,11 +159,26 @@ RequestHandler graphQLHttp(
             'The GraphQL backend returned a Stream, but no `onSubscription` callback was provided.',
           );
         } else {
-          return await onSubscription(req, res, result);
+          return await onSubscription(req, res, eventsForClient(req, result));
         }
       }
 
       return {'data': result};
+    }
+
+    /// Rejects the request [text] if it is a subscription that nobody would
+    /// listen to, before its resolver starts anything.
+    void checkSubscription(String text, String? operationName) {
+      if (onSubscription != null || !text.contains('subscription')) return;
+      var parser = Parser(scan(text, sourceUrl: 'input'));
+      var document = parser.parseDocument();
+      // Syntax errors are reported by parseAndExecute.
+      if (parser.errors.isEmpty &&
+          graphQL.getOperation(document, operationName).isSubscription) {
+        throw AngelHttpException.badRequest(
+          message: 'This endpoint does not serve subscriptions.',
+        );
+      }
     }
 
     /// Runs the request of [map], a request body or the query parameters of
@@ -103,6 +192,7 @@ RequestHandler graphQLHttp(
         );
       }
       var operationName = map['operationName'] ?? map['operation_name'];
+      if (operationName == '') operationName = null;
       if (operationName != null && operationName is! String) {
         throw AngelHttpException.badRequest(
           message: '"operationName" must be a string.',
@@ -110,7 +200,9 @@ RequestHandler graphQLHttp(
       }
       if (variables == null) {
         var given = map['variables'];
-        if (given is String) given = given.isEmpty ? null : json.decode(given);
+        if (given is String) {
+          given = given.isEmpty ? null : _decode(given, 'variables');
+        }
         if (given != null && given is! Map) {
           throw AngelHttpException.badRequest(
             message: '"variables" must be a JSON object.',
@@ -119,11 +211,28 @@ RequestHandler graphQLHttp(
         variables = foldToStringDynamic(given as Map?);
       }
 
+      if (req.method == 'GET') {
+        var parser = Parser(scan(text, sourceUrl: 'input'));
+        var document = parser.parseDocument();
+        // Syntax errors are reported by parseAndExecute.
+        if (parser.errors.isEmpty &&
+            graphQL
+                .getOperation(document, operationName as String?)
+                .isMutation) {
+          res.headers['allow'] = 'POST';
+          throw AngelHttpException(
+            statusCode: HttpStatus.methodNotAllowed,
+            message: 'A mutation must be sent as a POST request.',
+          );
+        }
+      }
+
+      checkSubscription(text, operationName as String?);
       return await sendGraphQLResponse(
         await graphQL.parseAndExecute(
           text,
           sourceUrl: 'input',
-          operationName: operationName as String?,
+          operationName: operationName,
           variableValues: variables,
           globalVariables: globalVariables,
         ),
@@ -144,7 +253,7 @@ RequestHandler graphQLHttp(
           message: 'Missing "operations" field.',
         );
       }
-      var operation = json.decode(operations);
+      var operation = _decode(operations, 'operations');
       if (operation is! Map) {
         throw AngelHttpException.badRequest(
           message: '"operations" field must decode to a JSON object.',
@@ -158,9 +267,13 @@ RequestHandler graphQLHttp(
       }
       var variables = foldToStringDynamic(given as Map?);
 
-      var map = fields.containsKey('map')
-          ? json.decode(fields['map'] as String)
-          : const {};
+      var mapText = fields['map'];
+      if (mapText != null && mapText is! String) {
+        throw AngelHttpException.badRequest(
+          message: '"map" field must be a string.',
+        );
+      }
+      var map = mapText is String ? _decode(mapText, 'map') : const {};
       if (map is! Map) {
         throw AngelHttpException.badRequest(
           message: '"map" field must decode to a JSON object.',
@@ -189,6 +302,19 @@ RequestHandler graphQLHttp(
       return await executeMap(operation, variables: variables);
     }
 
+    bool hasHeader(String name) =>
+        req.headers!.value(name)?.trim().isNotEmpty ?? false;
+
+    /// The errors of [e], as which the request is answered, with its status.
+    Map<String, dynamic> fail(AngelHttpException e) {
+      // `onSubscription` may have sent its own.
+      if (res.isOpen) res.statusCode = e.statusCode;
+      return GraphQLException([
+        GraphQLExceptionError(e.message),
+        for (var error in e.errors) GraphQLExceptionError(error),
+      ]).toJson();
+    }
+
     try {
       if (req.method == 'GET') {
         if (await validateQuery(graphQlPostBody)(req, res) as bool) {
@@ -196,7 +322,8 @@ RequestHandler graphQLHttp(
         }
       } else if (req.method == 'POST') {
         if (req.headers!.contentType?.mimeType == graphQlContentType.mimeType) {
-          var text = await utf8.decoder.bind(req.body!).join();
+          var text = await _readText(req);
+          checkSubscription(text, null);
           return await sendGraphQLResponse(
             await graphQL.parseAndExecute(
               text,
@@ -210,6 +337,13 @@ RequestHandler graphQLHttp(
           }
         } else if (req.headers!.contentType?.mimeType ==
             'multipart/form-data') {
+          if (requirePreflight && !_preflightHeaders.any(hasHeader)) {
+            throw AngelHttpException.badRequest(
+              message:
+                  'A multipart/form-data request must have a non-empty '
+                  '"GraphQL-Require-Preflight" header.',
+            );
+          }
           return await executeMultipart();
         } else {
           throw AngelHttpException.badRequest();
@@ -217,30 +351,17 @@ RequestHandler graphQLHttp(
       } else {
         throw AngelHttpException.badRequest();
       }
-    } on ValidationException catch (e) {
-      var errors = <GraphQLExceptionError>[GraphQLExceptionError(e.message)];
-
-      errors.addAll(e.errors.map((ee) => GraphQLExceptionError(ee)).toList());
-      return GraphQLException(errors).toJson();
     } on AngelHttpException catch (e) {
-      var errors = <GraphQLExceptionError>[GraphQLExceptionError(e.message)];
-
-      errors.addAll(e.errors.map((ee) => GraphQLExceptionError(ee)).toList());
-      return GraphQLException(errors).toJson();
+      return fail(e);
     } on SyntaxError catch (e) {
-      return GraphQLException.fromSourceSpan(e.message, e.span!);
+      return GraphQLException.fromSourceSpan(e.message, e.span!).toJson();
     } on GraphQLException catch (e) {
-      return e.toJson();
+      return exceptionForClient(req, e).toJson();
     } catch (e, st) {
-      if (req.app?.logger != null) {
-        req.app!.logger.severe(
-          'An error occurred while processing GraphQL query at ${req.uri}.',
-          e,
-          st,
-        );
-      }
-
-      return GraphQLException.fromMessage(e.toString()).toJson();
+      logError(req, e, st);
+      return GraphQLException.fromMessage(
+        graphQL.showInternalErrors ? e.toString() : 'Internal server error',
+      ).toJson();
     }
   };
 }

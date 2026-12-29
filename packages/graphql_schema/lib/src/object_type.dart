@@ -8,6 +8,8 @@ class GraphQLObjectType
   @override
   final String name;
 
+  /// Another name for this type, which a fragment's type condition can use for
+  /// it among the [possibleTypes] of an interface.
   final String? polymorphicName;
 
   /// An optional description of this type; useful for tools like GraphiQL.
@@ -15,12 +17,87 @@ class GraphQLObjectType
   final String? description;
 
   /// The list of fields that an object of this type is expected to have.
-  final List<GraphQLObjectField> fields = [];
+  ///
+  /// Those of `lazyFields` are created when this is first read.
+  List<GraphQLObjectField> get fields => _fields ??= _createFields();
+
+  List<GraphQLObjectField>? _fields;
+
+  final Iterable<GraphQLObjectField> Function()? _lazyFields;
+
+  /// Whether [_lazyFields] is running.
+  bool _creatingFields = false;
+
+  /// The outermost creation of lazy fields that is running, if any.
+  static _FieldCreation? _creation;
+
+  List<GraphQLObjectField> _createFields() {
+    var lazyFields = _lazyFields;
+    if (lazyFields == null) return [];
+    if (_creatingFields) {
+      throw StateError('The lazyFields of "$name" read its own fields.');
+    }
+
+    var outermost = _creation == null;
+    var creation = _creation ??= _FieldCreation();
+    _creatingFields = true;
+    try {
+      var created = _fields = [...lazyFields()];
+      creation.types.add(this);
+      if (outermost) {
+        // From here on, input types can read the fields of any type.
+        _creation = null;
+        for (var fill in creation.inputTypes) {
+          fill();
+        }
+      }
+      return created;
+    } catch (_) {
+      if (outermost) {
+        // So that the next read fails too, not giving unfinished input types.
+        for (var type in creation.types) {
+          type._fields = null;
+        }
+        for (var type in creation.converted) {
+          type._inputObject = null;
+        }
+      }
+      rethrow;
+    } finally {
+      _creatingFields = false;
+      if (outermost) _creation = null;
+    }
+  }
 
   /// `true` if this type should be treated as an *interface*, which child types can [inheritFrom].
   ///
   /// In GraphQL, the parent class is *aware* of all the [possibleTypes] that can implement it.
   final bool isInterface;
+
+  /// Whether a value that a resolver returned is an object of this type.
+  ///
+  /// It tells the types of a union or interface apart when resolvers return
+  /// model objects, as in `isTypeOf: instanceOf<Dog>()`. A [Map] it does not
+  /// accept is still matched by its fields.
+  final bool Function(Object? value)? isTypeOf;
+
+  /// The type among [types] whose [isTypeOf] accepts [value], or `null`.
+  ///
+  /// If several do, it is the first; but one of [instanceOf] a subclass is
+  /// preferred to that of its superclass, whatever their order.
+  static GraphQLObjectType? typeOf(
+    Object? value,
+    Iterable<GraphQLObjectType> types,
+  ) {
+    GraphQLObjectType? found;
+    for (var type in types) {
+      if (!(type.isTypeOf?.call(value) ?? false)) continue;
+      if (found == null || _isSubclassTest(type.isTypeOf!, found.isTypeOf!)) {
+        found = type;
+      }
+    }
+    return found;
+  }
 
   final List<GraphQLObjectType> _interfaces = [];
 
@@ -34,11 +111,18 @@ class GraphQLObjectType
   List<GraphQLObjectType> get possibleTypes =>
       List<GraphQLObjectType>.unmodifiable(_possibleTypes);
 
+  /// Creates a type without fields; `objectType` is a shorthand that adds them.
+  ///
+  /// [lazyFields] creates its fields when they are first needed, rather than
+  /// now, so that they can refer to the variable that this type is assigned to,
+  /// or to types that refer back to it.
   GraphQLObjectType(
     this.name,
     this.description, {
     this.isInterface = false,
     this.polymorphicName,
+    this.isTypeOf,
+    this._lazyFields,
   });
 
   /// The input type [coerceToInputObject] built for this type, set before its
@@ -53,6 +137,10 @@ class GraphQLObjectType
   ///
   /// It is built once and reused, so fields added to this type after the first
   /// call are not included. See [toInputObject] for which fields are kept.
+  ///
+  /// Called by `lazyFields`, it returns a type whose fields are filled in once
+  /// the lazy ones are created, so this type can be an argument of its own
+  /// fields. An error about them is then thrown by [fields].
   @override
   GraphQLType<Map<String, dynamic>, Map<String, dynamic>>
   coerceToInputObject() {
@@ -60,18 +148,27 @@ class GraphQLObjectType
     if (cached != null) return cached;
     _checkCanBeInput();
 
-    var outermost = _converting == null;
-    var converting = _converting ??= [];
-    var start = converting.length;
     var input = _inputObject = GraphQLInputObjectType(
       '${name}Input',
       description: description,
     );
+    if (_creation case var creation?) {
+      creation.converted.add(this);
+      creation.inputTypes.add(() => _fillInputObject(input));
+    } else {
+      _fillInputObject(input);
+    }
+    return input;
+  }
+
+  void _fillInputObject(GraphQLInputObjectType input) {
+    var outermost = _converting == null;
+    var converting = _converting ??= [];
+    var start = converting.length;
     converting.add(this);
 
     try {
       input.inputFields.addAll(_inputFields());
-      return input;
     } catch (_) {
       // Types started since this one may refer to its unfinished input type.
       for (var type in converting.sublist(start)) {
@@ -84,7 +181,7 @@ class GraphQLObjectType
     }
   }
 
-  /// Converts [this] into a [GraphQLInputObjectType] named [name].
+  /// Converts this type into a [GraphQLInputObjectType] named [name].
   ///
   /// A nullable field whose type cannot be an input, such as a union or
   /// interface, is left out. A non-null one throws an [UnsupportedError], as
@@ -112,11 +209,17 @@ class GraphQLObjectType
       return coerceToInputObject() as GraphQLInputObjectType;
     }
 
-    return GraphQLInputObjectType(
+    var input = GraphQLInputObjectType(
       name,
       description: description ?? this.description,
-      inputFields: _inputFields(),
     );
+    void fill() => input.inputFields.addAll(_inputFields());
+    if (_creation case var creation?) {
+      creation.inputTypes.add(fill);
+    } else {
+      fill();
+    }
+    return input;
   }
 
   void _checkCanBeInput() {
@@ -162,7 +265,11 @@ class GraphQLObjectType
     if (!_interfaces.contains(other)) {
       _interfaces.add(other);
       other._possibleTypes.add(this);
-      other._interfaces.forEach(inheritFrom);
+      other.interfaces.forEach(inheritFrom);
+      // Those that already inherit from this type.
+      for (var type in possibleTypes) {
+        type.inheritFrom(other);
+      }
     }
   }
 
@@ -217,12 +324,19 @@ class GraphQLObjectType
           continue;
         }
 
+        // These are coerced as input only.
+        if (!_isOutputShape(field.type, v)) {
+          errors.add('$key: Expected "$k" to be of type ${field.type}.');
+          continue;
+        }
+
         // Only resolver output is validated against an object type, so a value
         // may be a Dart value (such as an enum's) to convert first.
-        var result = field.type.validate(
-          k.toString(),
-          _convertOutput(field.type, v),
-        );
+        var output = _convertOutput(field.type, v);
+        var result = GraphQLListType.holding(
+          field.type,
+          output,
+        ).validate(k.toString(), output);
 
         if (!result.successful) {
           errors.addAll(result.errors.map((s) => '$key: $s'));
@@ -285,6 +399,7 @@ class GraphQLObjectType
         other.name == name &&
         other.description == description &&
         other.isInterface == isInterface &&
+        other.polymorphicName == polymorphicName &&
         _compareOnce(
           this,
           other,
@@ -307,7 +422,47 @@ class GraphQLObjectType
   @override
   // Fields are left out: hashing them would recurse forever on self-referencing
   // types. Equal objects still share these values, so they hash equally.
-  int get hashCode => hash3(name, description, isInterface);
+  int get hashCode => hash4(name, description, isInterface, polymorphicName);
+}
+
+/// What was made while lazy fields were being created, which may refer to types
+/// whose fields are not there yet.
+class _FieldCreation {
+  /// The types whose fields were created.
+  final types = <GraphQLObjectType>[];
+
+  /// The types whose shared input types were made.
+  final converted = <GraphQLObjectType>[];
+
+  /// Each fills in the fields of an input type.
+  final inputTypes = <void Function()>[];
+}
+
+/// A test of whether a value is a [T], for [GraphQLObjectType.isTypeOf].
+///
+/// Unlike a callback such as `(obj) => obj is Dog`, it can be compared with
+/// others, so that an object of a subclass gets the type of the subclass.
+bool Function(Object? value) instanceOf<T>() {
+  bool test(Object? value) => value is T;
+  _testedClasses[test] = _DartType<T>();
+  return test;
+}
+
+/// The Dart type that each test made by [instanceOf] is for.
+final _testedClasses = Expando<_DartType<Object?>>();
+
+/// A Dart type, which can be compared with another.
+class _DartType<T> {
+  bool isSubtypeOf(_DartType<Object?> other) => other._accepts(<T>[]);
+
+  bool _accepts(List<Object?> list) => list is List<T>;
+}
+
+/// Whether [test] is of a proper subclass of what [other] is of, both made by
+/// [instanceOf].
+bool _isSubclassTest(Function test, Function other) {
+  var a = _testedClasses[test], b = _testedClasses[other];
+  return a != null && b != null && a.isSubtypeOf(b) && !b.isSubtypeOf(a);
 }
 
 /// The types whose fields are being compared, each to the types it is being
@@ -347,6 +502,18 @@ bool _compareOnce(Object a, Object b, bool Function() compare) {
   }
 }
 
+/// Whether [value] could be output of [type] without the coercions that only
+/// input has, of a single value to a list, and without an integer for an ID, as
+/// that tells it from an `Int` of another type of a union.
+bool _isOutputShape(GraphQLType type, dynamic value) => switch (type) {
+  GraphQLNonNullableType(:var ofType) => _isOutputShape(ofType, value),
+  GraphQLListType(:var ofType) =>
+    value is Iterable &&
+        value.every((v) => v == null || _isOutputShape(ofType, v)),
+  _GraphQLIdType() => value is! int,
+  _ => true,
+};
+
 /// Converts resolver output [value] for validation against [type]. Lists are
 /// converted item by item, so one item that cannot be converted is reported on
 /// its own instead of leaving the whole list unconverted.
@@ -365,18 +532,38 @@ Map<String, dynamic> _foldToStringDynamic(Map map) {
   );
 }
 
+/// The places in a query document where a directive can be used.
 enum DirectiveLocation {
+  /// On a query.
   query,
+
+  /// On a mutation.
   mutation,
+
+  /// On a subscription.
   subscription,
+
+  /// On a field.
   field,
+
+  /// On a fragment definition.
   fragmentDefinition,
+
+  /// On a fragment spread.
   fragmentSpread,
+
+  /// On an inline fragment.
   inlineFragment,
+
+  /// On a variable definition.
   variableDefinition,
 }
 
+/// A directive the schema declares, listed by introspection.
+///
+/// Its [inputFields] are the directive's arguments.
 class GraphQLDirectiveType extends GraphQLInputObjectType {
+  /// Creates a directive that can be used at [locations].
   GraphQLDirectiveType(
     super.name, {
     super.description,
@@ -384,10 +571,11 @@ class GraphQLDirectiveType extends GraphQLInputObjectType {
     super.inputFields,
   });
 
+  /// Where the directive can be used.
   final Set<DirectiveLocation> locations;
 }
 
-/// A special [GraphQLType] that specifies the shape of an object that can only be used as an input to a [GraphQLField].
+/// A special [GraphQLType] that specifies the shape of an object that can only be used as an input to a [GraphQLObjectField].
 ///
 /// GraphQL input object types are different from regular [GraphQLObjectType]s in that they do not support resolution,
 /// and are overall more limiter in utility, because their only purpose is to reduce the number of parameters to a given field,
@@ -406,6 +594,7 @@ class GraphQLInputObjectType
   /// A list of the fields that an input object of this type is expected to have.
   final List<GraphQLInputObjectField> inputFields = [];
 
+  /// Creates an input object type of [inputFields].
   GraphQLInputObjectType(
     this.name, {
     this.description,
@@ -424,6 +613,14 @@ class GraphQLInputObjectType
     var errors = <String>[];
 
     for (var field in inputFields) {
+      // An omitted field takes its default; an explicit null does not.
+      if (field.defaultValue != null && !input.containsKey(field.name)) {
+        // Validated for the defaults of the fields of an input object in it.
+        var value = field.type.serialize(field.defaultValue);
+        var result = field.type.validate(field.name, value);
+        out[field.name] = result.successful ? result.value : value;
+        continue;
+      }
       if (field.type is GraphQLNonNullableType) {
         if (!input.containsKey(field.name) || input[field.name] == null) {
           errors.add(
@@ -449,7 +646,10 @@ class GraphQLInputObjectType
           continue;
         }
 
-        var result = field.type.validate(k.toString(), v);
+        var result = GraphQLListType.holding(
+          field.type,
+          v,
+        ).validate(k.toString(), v);
 
         if (!result.successful) {
           errors.addAll(result.errors.map((s) => '$key: $s'));
@@ -488,7 +688,10 @@ class GraphQLInputObjectType
         throw UnsupportedError('Unexpected field "$k" encountered in map.');
       }
       var v = serialized[k];
-      return out..[k.toString()] = v == null ? null : field.type.deserialize(v);
+      return out
+        ..[k.toString()] = v == null
+            ? null
+            : GraphQLListType.holding(field.type, v).deserialize(v);
     });
   }
 
@@ -531,6 +734,7 @@ class GraphQLInputObjectField<Value, Serialized> {
   /// An optional default value for this field in an input object.
   final Value? defaultValue;
 
+  /// Creates a field; the `inputField` helper is a shorthand for this.
   GraphQLInputObjectField(
     this.name,
     this.type, {

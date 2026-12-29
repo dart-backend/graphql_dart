@@ -11,6 +11,7 @@ class NumberValueContext extends InputValueContext<num> {
   /// The source token.
   final Token numberToken;
 
+  /// Creates this node from its tokens and child nodes.
   NumberValueContext(this.numberToken);
 
   /// The [num] value of the [numberToken].

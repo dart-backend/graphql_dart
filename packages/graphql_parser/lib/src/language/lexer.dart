@@ -11,12 +11,8 @@ final RegExp _whitespace = RegExp('[ \t\n\r]+');
 final RegExp _number = RegExp(
   r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?(?![0-9._A-Za-z])',
 );
-// A string cannot hold a line break or other control character except a tab.
-final RegExp _string = RegExp(
-  r'"((\\(["\\/bfnrt]|(u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])))|([^"\\\x00-\x08\x0A-\x1F]))*"',
-);
-// Any characters up to the closing quotes; an escaped \""" does not close it.
-final RegExp _blockString = RegExp(r'"""(\\"""|(?!""")[\s\S])*"""');
+const Pattern _string = _Scanned(_endOfString);
+const Pattern _blockString = _Scanned(_endOfBlockString);
 final RegExp _name = RegExp(r'[_A-Za-z][_0-9A-Za-z]*');
 
 final Map<Pattern, TokenType> _patterns = {
@@ -45,6 +41,11 @@ final Map<Pattern, TokenType> _patterns = {
   _name: TokenType.NAME,
 };
 
+/// Splits [text] into the tokens a `Parser` reads.
+///
+/// White space, comments and commas are skipped. [sourceUrl], a [Uri] or
+/// [String], names the source in error locations. Throws a [SyntaxError] on
+/// text that is not a token, such as an unterminated string.
 List<Token> scan(String text, {sourceUrl}) {
   var out = <Token>[];
   var scanner = SpanScanner(text, sourceUrl: sourceUrl);
@@ -113,4 +114,65 @@ String _stringError(String rest) {
     }
   }
   return 'Unterminated string.';
+}
+
+/// Matches the text up to the end that [_endOf] finds, or nothing if that is
+/// `null`. A [RegExp] would overflow the stack on a long string.
+class _Scanned implements Pattern {
+  const _Scanned(this._endOf);
+
+  final int? Function(String text, int start) _endOf;
+
+  @override
+  Match? matchAsPrefix(String string, [int start = 0]) {
+    var end = _endOf(string, start);
+    if (end == null) return null;
+    return string.substring(start, end).matchAsPrefix(string, start);
+  }
+
+  @override
+  Iterable<Match> allMatches(String string, [int start = 0]) sync* {
+    while (start < string.length) {
+      var match = matchAsPrefix(string, start);
+      if (match != null) yield match;
+      start = match?.end ?? start + 1;
+    }
+  }
+}
+
+const _quote = 0x22, _backslash = 0x5C;
+final RegExp _escape = RegExp(r'\\(["\\/bfnrt]|u[0-9a-fA-F]{4})');
+
+/// The end of the `"..."` string at [start] of [text], or `null` if there is
+/// none. It cannot hold a line break or other control character except a tab.
+int? _endOfString(String text, int start) {
+  if (!text.startsWith('"', start)) return null;
+  var i = start + 1;
+  while (i < text.length) {
+    var c = text.codeUnitAt(i);
+    if (c == _quote) return i + 1;
+    if (c == _backslash) {
+      var escape = _escape.matchAsPrefix(text, i);
+      if (escape == null) return null;
+      i = escape.end;
+    } else if (c < 0x20 && c != 0x09) {
+      return null;
+    } else {
+      i++;
+    }
+  }
+  return null;
+}
+
+/// The end of the block string at [start] of [text], or `null` if there is
+/// none. It holds any characters; an escaped `\"""` does not close it.
+int? _endOfBlockString(String text, int start) {
+  if (!text.startsWith('"""', start)) return null;
+  var i = start + 3;
+  while (true) {
+    var end = text.indexOf('"""', i);
+    if (end < 0) return null;
+    if (end == i || text.codeUnitAt(end - 1) != _backslash) return end + 3;
+    i = end + 3;
+  }
 }

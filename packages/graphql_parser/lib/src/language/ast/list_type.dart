@@ -13,9 +13,10 @@ class ListTypeContext extends Node {
   /// The inner type.
   final TypeContext innerType;
 
+  /// Creates this node from its tokens and child nodes.
   ListTypeContext(this.lBracketToken, this.innerType, this.rBracketToken);
 
   @override
-  FileSpan get span =>
-      lBracketToken.span!.expand(innerType.span).expand(rBracketToken.span!);
+  // Not of what is in between, which would be walked at each level.
+  FileSpan get span => lBracketToken.span!.expand(rBracketToken.span!);
 }

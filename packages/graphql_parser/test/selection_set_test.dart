@@ -7,10 +7,6 @@ import 'fragment_spread_test.dart';
 import 'inline_fragment_test.dart';
 
 void main() {
-  test('empty', () {
-    expect('{}', isSelectionSet([]));
-  });
-
   test('with commas', () {
     expect(
       '{foo, bar: baz}',
@@ -54,6 +50,7 @@ void main() {
     }, 'fails to parse selection set');
 
     expect('{foo,bar,baz', throwsSyntaxError);
+    expect('{}', throwsSyntaxError);
   });
 }
 

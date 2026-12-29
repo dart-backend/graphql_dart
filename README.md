@@ -18,12 +18,12 @@ This monorepo holds several packages, each with its own documentation and exampl
 
 | Package | Version | Description |
 |---|---|---|
-| [`graphql_parser2`](packages/graphql_parser) | 8.0.0 | A recursive descent parser of the GraphQL language. |
-| [`graphql_schema2`](packages/graphql_schema) | 8.0.0 | GraphQL's type system: scalars, objects, interfaces, unions, enums, input objects, and custom scalars. |
-| [`graphql_server2`](packages/graphql_server) | 9.0.0 | Executes queries, mutations and subscriptions, with introspection. Serves subscriptions over WebSockets with both the `graphql-transport-ws` protocol of current clients and Apollo's older `subscriptions-transport-ws`. Depends on no framework. |
-| [`graphql_generator2`](packages/graphql_generator) | 8.0.0 | Generates `graphql_schema2` types, with resolvers, from Dart classes and `angel3_serialize` models. |
-| [`graphql_data_loader2`](packages/graphql_data_loader) | 8.0.0 | Batches and caches lookups: a Dart port of [`graphql/dataloader`](https://github.com/graphql/dataloader). |
-| [`angel3_graphql`](packages/angel_graphql) | 10.0.0 | Serves GraphQL with Angel3 over HTTP (including file uploads) and WebSockets, with GraphiQL, and resolvers backed by Angel services. |
+| [`graphql_parser2`](packages/graphql_parser) | 9.0.0 | A recursive descent parser of the GraphQL language. |
+| [`graphql_schema2`](packages/graphql_schema) | 9.0.0 | GraphQL's type system: scalars, objects, interfaces, unions, enums, input objects, and custom scalars. |
+| [`graphql_server2`](packages/graphql_server) | 9.1.0 | Executes queries, mutations and subscriptions, with introspection. Serves subscriptions over WebSockets with both the `graphql-transport-ws` protocol of current clients and Apollo's older `subscriptions-transport-ws`. Depends on no framework. |
+| [`graphql_generator2`](packages/graphql_generator) | 9.0.0 | Generates `graphql_schema2` types, with resolvers, from Dart classes and `angel3_serialize` models. |
+| [`graphql_data_loader2`](packages/graphql_data_loader) | 9.0.0 | Batches and caches lookups: a Dart port of [`graphql/dataloader`](https://github.com/graphql/dataloader). |
+| [`angel3_graphql`](packages/angel_graphql) | 10.1.0 | Serves GraphQL with Angel3 over HTTP (including file uploads) and WebSockets, with GraphiQL, and resolvers backed by Angel services. |
 
 ## Quick start
 
@@ -66,11 +66,15 @@ Without Angel3, `graphql_server2`'s `GraphQL.parseAndExecute` runs a request in 
 
 ## Upgrading
 
-This release changes the major version of every package. The main changes:
+The latest versions, listed [above](#packages), have breaking changes. Upgrade the packages together, then:
 
-* `graphql_server2` no longer has `dart:mirrors` helpers such as `convertDartType`: generate types with `graphql_generator2`, whose fields now have resolvers, so resolvers can return model objects as well as maps.
-* `graphql_server2` and `angel3_graphql` serve subscriptions with the `graphql-transport-ws` protocol of current clients, such as Apollo Client 3, urql and GraphiQL 2, as well as the older protocol, and `angel3_graphql` serves GraphiQL 4.
-* Many fixes to the parser, the type system, execution and the HTTP handler, such as running the operation of `operationName`, GET requests and multipart file uploads.
+1. **Run `graphql_generator2` again.** Types it generated before fail for some `Map`s, and do not have the new `isTypeOf`.
+2. **Check your clients' requests.** They are validated before they run, so an unknown field or argument, for example, is an error, where it was ignored. Mutations cannot be sent by GET.
+3. **Check how clients read errors.** A field that fails leaves the `data` of the others, a malformed HTTP request has status 400, and clients get "Internal server error" for what a resolver throws, unless it is a `GraphQLException` or `AngelHttpException`.
+4. **Check large integers and lists.** An `Int` has 32 bits, and a list can have `null` items unless their type is non-null.
+5. **With `angel3_graphql`,** add a `GraphQL-Require-Preflight` header to file uploads, and list the origins of web clients on another host in the `allowedOrigins` of `graphQLWS`.
+
+If you upgrade from `graphql_server2` 8.x or `angel3_graphql` 9.x, also replace `convertDartType` and the other `dart:mirrors` helpers, which are removed, with `graphql_generator2`.
 
 Each package's change log lists its changes, the breaking ones first.
 
@@ -84,7 +88,7 @@ Each package's change log lists its changes, the breaking ones first.
    git checkout -b feature/<your_branch_name>
    ```
 
-2. Install [Dart](https://dart.dev/get-dart) 3.13 or later.
+2. Install [Dart](https://dart.dev/get-dart) 3.14 or later.
 
 3. Get the dependencies at the root: the repository is a [pub workspace](https://dart.dev/tools/pub/workspaces), so this resolves every package together.
 
@@ -104,7 +108,7 @@ Each package's change log lists its changes, the breaking ones first.
    dart test
    ```
 
-   CI runs these for every package except `angel3_graphql`, so run that package's checks yourself.
+   CI runs these for every package.
 
 Pull requests target the `master` branch.
 
