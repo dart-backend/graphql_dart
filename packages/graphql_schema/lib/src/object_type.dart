@@ -191,7 +191,11 @@ class GraphQLObjectType
     if (!_interfaces.contains(other)) {
       _interfaces.add(other);
       other._possibleTypes.add(this);
-      other._interfaces.forEach(inheritFrom);
+      other.interfaces.forEach(inheritFrom);
+      // Those that already inherit from this type.
+      for (var type in possibleTypes) {
+        type.inheritFrom(other);
+      }
     }
   }
 

@@ -85,7 +85,7 @@ The type of a field is inferred from its Dart type:
 * a `List` or other `Iterable` is a list of its item type;
 * the `id` of a [`Model`](https://pub.dev/packages/angel3_model) is an `ID`.
 
-To set the type of a field yourself, give the name of a top-level `GraphQLType` with `@GraphQLDocumentation(typeName: #myType)`. An enum field resolves to its Dart value, which its GraphQL enum type outputs as its name, so `typeName` can point to an `enumType` whose names differ from the Dart names.
+To set the type of a field yourself, give the name of a top-level `GraphQLType` with `@GraphQLDocumentation(typeName: #myType)`, or a function that returns it with `@GraphQLDocumentation(type: myTypeFunction)`. An enum field resolves to its Dart value, which its GraphQL enum type outputs as its name, so `typeName` can point to an `enumType` whose names differ from the Dart names.
 
 ## Documentation and deprecation
 

@@ -58,4 +58,23 @@ void main() {
       expect(a.possibleTypes, contains(c));
     });
   });
+
+  test('an interface knows its indirect types, in any order', () {
+    var dog = objectType('Dog', fields: [field('id', graphQLId)]);
+    var animal = objectType(
+      'Animal',
+      isInterface: true,
+      subs: [dog],
+      fields: [field('id', graphQLId)],
+    );
+    var node = objectType(
+      'Node',
+      isInterface: true,
+      subs: [animal],
+      fields: [field('id', graphQLId)],
+    );
+    expect(node.possibleTypes.map((t) => t.name), ['Animal', 'Dog']);
+    expect(dog.interfaces.map((t) => t.name), ['Animal', 'Node']);
+    expect(animal.possibleTypes.map((t) => t.name), ['Dog']);
+  });
 }

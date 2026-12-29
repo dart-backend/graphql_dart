@@ -68,6 +68,33 @@ void main() {
 
     expect('[1', throwsSyntaxError);
   });
+
+  test('long strings', () {
+    var long = 'x' * 3000000;
+    expect('"$long"', isValue(long));
+    expect('"""$long"""', isValue(long));
+    var escapes = r'\n' * 1000000;
+    expect('"$escapes"', isValue('\n' * 1000000));
+  });
+
+  test('the ends of strings', () {
+    expect(r'"a\"b"', isValue('a"b'));
+    expect(r'"\\"', isValue('\\'));
+    expect('"a\tb"', isValue('a\tb'));
+    expect(r'''"""a\"""b"""''', isValue('a"""b'));
+    expect('""""""', isValue(''));
+    for (var text in [
+      '"a',
+      r'"a\"',
+      '"a\nb"',
+      r'"\x"',
+      r'"\u12G4"',
+      '"""a',
+      r'''"""a\"""''',
+    ]) {
+      expect(() => scan(text), throwsA(isA<SyntaxError>()), reason: text);
+    }
+  });
 }
 
 InputValueContext? parseValue(String text) => parse(text).parseInputValue();

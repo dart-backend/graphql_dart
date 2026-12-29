@@ -239,4 +239,27 @@ class Item {
     expect(code, isNot(contains('obj.color?.name')));
     expect(await compileErrors(source), isEmpty);
   }, timeout: timeout);
+
+  test('takes the type that the type callback returns', () async {
+    const source = '''
+GraphQLType jsonType() => graphQLString;
+
+class Types {
+  static GraphQLType id() => graphQLId;
+}
+
+@graphQLClass
+class Item {
+  @GraphQLDocumentation(type: jsonType)
+  Object? data;
+
+  @GraphQLDocumentation(type: Types.id)
+  String? key;
+}
+''';
+    var code = await generate(source);
+    expect(code, contains('jsonType()'));
+    expect(code, contains('Types.id()'));
+    expect(await compileErrors(source), isEmpty);
+  }, timeout: timeout);
 }

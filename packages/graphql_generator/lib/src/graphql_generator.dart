@@ -319,8 +319,19 @@ class _GraphQLGenerator extends GeneratorForAnnotation<GraphQLClass> {
               var cr = ConstantReader(doc);
               var typeName = cr.peek('typeName')?.objectValue.toSymbolValue();
 
+              // A callback that returns the type: a top-level function or a
+              // static method.
+              var typeOf = cr.peek('type')?.objectValue.toFunctionValue();
+
               if (typeName != null) {
                 type = refer(typeName);
+              } else if (typeOf != null) {
+                var owner = typeOf.enclosingElement;
+                type = refer(
+                  owner is InstanceElement
+                      ? '${owner.displayName}.${typeOf.displayName}'
+                      : typeOf.displayName,
+                ).call([]);
               }
             }
 

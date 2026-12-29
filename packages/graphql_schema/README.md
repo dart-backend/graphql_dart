@@ -70,7 +70,7 @@ All GraphQL types are generic, `GraphQLType<Value, Serialized>`: `Value` is the 
 * `inputObjectType` and `inputField` create an input object type and its fields.
 * `enumType` and `enumTypeFromStrings` create an enum type.
 
-The scalar types are `graphQLString`, `graphQLId`, `graphQLBoolean`, `graphQLInt`, `graphQLFloat` and `graphQLDate`.
+The scalar types are `graphQLString`, `graphQLId`, `graphQLBoolean`, `graphQLInt`, `graphQLFloat` and `graphQLDate`. An `Int` has 32 bits: for larger integers, such as times in milliseconds, use `graphQLFloat` or a type of your own, such as `GraphQLNumType<int>('Long')`.
 
 ## Non-null and list types
 

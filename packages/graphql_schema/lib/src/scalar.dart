@@ -31,7 +31,8 @@ GraphQLStringType graphQLStringRange(int min, int max) =>
 /// A [DateTime], serialized as an ISO-8601 string..
 final GraphQLScalarType<DateTime, String> graphQLDate = _GraphQLDateType._();
 
-/// A signed 32‐bit integer.
+/// A signed 32‐bit integer. For larger ones, such as a time in milliseconds,
+/// use [graphQLFloat], or a [GraphQLNumType] of `int` with another name.
 final graphQLInt = GraphQLNumType<int>('Int');
 
 /// An `Int` of 1 or more.
@@ -117,6 +118,8 @@ class GraphQLBoolType extends GraphQLScalarType<bool, bool> {
 }
 
 /// A number type, of Dart values of type [T].
+///
+/// One named `Int` only has 32-bit integers, as the specification requires.
 class GraphQLNumType<T extends num> extends GraphQLScalarType<T, T> {
   /// Creates a number type named [name].
   GraphQLNumType(this.name, {this.description = ''});
@@ -125,6 +128,11 @@ class GraphQLNumType<T extends num> extends GraphQLScalarType<T, T> {
   final String name;
   @override
   String description;
+
+  static const _minInt = -0x80000000, _maxInt = 0x7fffffff;
+
+  bool _isTooLarge(num value) =>
+      name == 'Int' && (value < _minInt || value > _maxInt);
 
   @override
   ValidationResult<T> validate(String key, input) {
@@ -137,6 +145,11 @@ class GraphQLNumType<T extends num> extends GraphQLScalarType<T, T> {
     }
     if (!input.isFinite) {
       return ValidationResult._failure(['Expected "$key" to be finite.']);
+    }
+    if (_isTooLarge(input)) {
+      return ValidationResult._failure([
+        'Expected "$key" to be a 32-bit integer, from $_minInt to $_maxInt.',
+      ]);
     }
 
     return ValidationResult._ok(input);
@@ -155,11 +168,17 @@ class GraphQLNumType<T extends num> extends GraphQLScalarType<T, T> {
     throw ArgumentError.value(serialized, 'serialized', 'Expected $name.');
   }
 
-  /// Throws a [GraphQLException] for infinity and NaN, which JSON does not have.
+  /// Throws a [GraphQLException] for infinity and NaN, which JSON does not have,
+  /// and for an `Int` of more than 32 bits.
   @override
   T serialize(T value) {
     if (!value.isFinite) {
       throw GraphQLException.fromMessage('$name cannot represent $value.');
+    }
+    if (_isTooLarge(value)) {
+      throw GraphQLException.fromMessage(
+        '$name cannot represent an integer of more than 32 bits.',
+      );
     }
     return value;
   }

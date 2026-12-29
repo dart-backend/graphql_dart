@@ -76,6 +76,15 @@ class _Variables {
   /// The errors of the `@jsonpath` variables whose value did not fit them, for
   /// the fields that use them.
   final failures = <String, GraphQLException>{};
+
+  _Variables();
+
+  _Variables._copy(_Variables other) {
+    types.addAll(other.types);
+    given.addAll(other.given);
+    inputs.addAll(other.inputs);
+    failures.addAll(other.failures);
+  }
 }
 
 /// A Dart implementation of a GraphQL server.
@@ -108,6 +117,24 @@ class GraphQL {
 
   /// The errors of the subscription events that have any.
   static final _eventErrors = Expando<List<GraphQLExceptionError>>();
+
+  /// The fragments of the documents that are run, by name.
+  static final _fragments = Expando<Map<String?, FragmentDefinitionContext>>();
+
+  /// The fragments of [document] by name; the first, if several have it.
+  static Map<String?, FragmentDefinitionContext> _fragmentsOf(
+    DocumentContext document,
+  ) => _fragments[document] ??= _readFragments(document);
+
+  static Map<String?, FragmentDefinitionContext> _readFragments(
+    DocumentContext document,
+  ) {
+    var out = <String?, FragmentDefinitionContext>{};
+    for (var f in document.definitions.whereType<FragmentDefinitionContext>()) {
+      out.putIfAbsent(f.name, () => f);
+    }
+    return out;
+  }
 
   /// The errors of [event], one of the results of a subscription, with the
   /// `originalError` and `stackTrace` that its JSON does not have, for logging.
@@ -185,9 +212,10 @@ class GraphQL {
           return graphQLBoolean;
         case 'ID':
           return graphQLId;
-        case 'Date':
-        case 'DateTime':
-          return graphQLDate;
+        case 'Date' || 'DateTime':
+          // The schema may have a scalar of its own of this name.
+          return customTypes.firstWhereOrNull((t) => t.name == name) ??
+              graphQLDate;
         default:
           usePolymorphicName = usePolymorphicName && parent != null;
 
@@ -276,6 +304,8 @@ class GraphQL {
     Map<String, dynamic> globalVariables = const <String, dynamic>{},
   }) async {
     var operation = getOperation(document, operationName);
+    // Read again, in case the document was changed since it last ran.
+    _fragments[document] = _readFragments(document);
     _checkFragmentCycles(document);
     _checkFields(document, operation, schema);
     Map<String, dynamic> coercedVariableValues;
@@ -578,9 +608,7 @@ class GraphQL {
           }
         } else if (selection.fragmentSpread case var spread?) {
           checkDirectives(spread.directives, DirectiveLocation.fragmentSpread);
-          var fragment = document.definitions
-              .whereType<FragmentDefinitionContext>()
-              .firstWhereOrNull((f) => f.name == spread.name);
+          var fragment = _fragmentsOf(document)[spread.name];
           if (fragment == null) {
             report('Unknown fragment "${spread.name}".', spread.span);
             continue;
@@ -617,7 +645,7 @@ class GraphQL {
     if (errors.isNotEmpty) throw GraphQLException(errors);
 
     _MergeCheck(
-      document,
+      _fragmentsOf(document),
       typeOf,
       _innermost,
     ).check(operation.selectionSet, root);
@@ -819,10 +847,7 @@ class GraphQL {
   /// Throws if a fragment of [document] spreads itself, directly or through
   /// others: on data that refers back to itself, it would never end.
   void _checkFragmentCycles(DocumentContext document) {
-    var fragments = <String?, FragmentDefinitionContext>{};
-    for (var f in document.definitions.whereType<FragmentDefinitionContext>()) {
-      fragments.putIfAbsent(f.name, () => f);
-    }
+    var fragments = _fragmentsOf(document);
     var open = <String?>{}, checked = <String?>{};
 
     void check(SelectionSetContext? selectionSet) {
@@ -982,8 +1007,12 @@ class GraphQL {
     var name = declared.typeName?.name;
     return switch (type.name) {
       'String' || 'ID' => name == 'String' || name == 'ID',
-      // convertType takes both names for a Date.
-      'Date' => name == 'Date' || name == 'DateTime',
+      // convertType takes both names for a Date, unless the schema has a
+      // DateTime of its own.
+      'Date' =>
+        name == 'Date' ||
+            (name == 'DateTime' &&
+                !customTypes.any((t) => t.name == 'DateTime')),
       var expected => expected != null && name == expected,
     };
   }
@@ -1011,6 +1040,28 @@ class GraphQL {
     GraphQLType(name: 'ID') => type != graphQLId,
     _ => false,
   };
+
+  /// A copy of [variableValues], whose `@jsonpath` variables are read anew.
+  Map<String, dynamic> _copyOf(Map<String, dynamic> variableValues) {
+    var copy = <String, dynamic>{};
+    var variables = _variables[variableValues];
+    if (variables != null) {
+      variables = _variables[copy] = _Variables._copy(variables);
+    }
+    for (var MapEntry(key: name, :value) in variableValues.entries) {
+      if (value is JsonPathArgument) {
+        value = JsonPathArgument(
+          value.path,
+          value.definition,
+          value.defaultValue,
+          copy,
+        );
+        variables?.inputs[name] = value;
+      }
+      copy[name] = value;
+    }
+    return copy;
+  }
 
   /// The `@jsonpath` variables in [map], each as its path followed by the
   /// [JsonPathArgument] to complete. They are only ever top-level variable
@@ -1205,6 +1256,8 @@ class GraphQL {
         subscription.span!,
       );
     }
+    // Its own, as a `@jsonpath` variable has another value in each event.
+    variableValues = _copyOf(variableValues);
     var errors = <GraphQLExceptionError>[];
     Object? data;
     try {
@@ -1251,6 +1304,29 @@ class GraphQL {
       return result;
     } else {
       return Stream.fromIterable([result]);
+    }
+  }
+
+  /// Gives the variable of [argument] the [value] at its path, or if that is
+  /// `null`, its default.
+  void _fill(JsonPathArgument argument, Object? value) {
+    var name = argument.definition.variable.name;
+    var variables = _variables[argument.variableValues];
+    try {
+      argument.complete(
+        value == null ? null : _coerceVariable(argument.definition, value),
+      );
+    } on GraphQLException catch (e) {
+      // The field that was read did not fail: those that use it do.
+      if (variables == null) rethrow;
+      argument.complete(null);
+      variables.failures[name] = e;
+    }
+    var input = value ?? variables?.given[name];
+    if (input != null) {
+      variables?.inputs[name] = input;
+    } else {
+      variables?.inputs.remove(name);
     }
   }
 
@@ -1344,24 +1420,14 @@ class GraphQL {
       resultMap[responseKey] = value;
 
       for (final lz in doneLazy) {
+        _fill(lz.last as JsonPathArgument, value);
+      }
+      for (final lz in nextLazy) {
+        // The path goes on within this field, but ended at a null or a list.
         final argument = lz.last as JsonPathArgument;
         final name = argument.definition.variable.name;
-        final variables = _variables[argument.variableValues];
-        try {
-          argument.complete(
-            value == null ? null : _coerceVariable(argument.definition, value),
-          );
-        } on GraphQLException catch (e) {
-          // The field that was read did not fail: those that use it do.
-          if (variables == null) rethrow;
-          argument.complete(null);
-          variables.failures[name] = e;
-        }
-        final input = value ?? variables?.given[name];
-        if (input != null) {
-          variables?.inputs[name] = input;
-        } else {
-          variables?.inputs.remove(name);
+        if (identical(argument.variableValues[name], argument)) {
+          _fill(argument, null);
         }
       }
     }
@@ -1437,7 +1503,18 @@ class GraphQL {
       );
 
       final value = argumentValue?.value;
-      if (value != null) _checkRead(value, variableValues);
+      if (value != null) {
+        _checkRead(value, variableValues);
+        for (final variable in _variablesIn(value)) {
+          if (variableValues[variable.name] case JsonPathArgument(:var path)) {
+            throw GraphQLException.fromSourceSpan(
+              'Variable "\$${variable.name}" has no value yet: select "$path" '
+              'before the fields that use it.',
+              variable.span,
+            );
+          }
+        }
+      }
       if (value is VariableContext) {
         final declared = _variables[variableValues]?.types[value.name];
         if (declared != null && !_variableFits(declared, argumentType)) {
@@ -1448,9 +1525,7 @@ class GraphQL {
       // A variable's value was already validated and coerced by
       // coerceVariableValues, so it is used as is instead of being coerced
       // again (which fails for enums, whose coerced values are Dart values).
-      if (value is VariableContext &&
-          variableValues.containsKey(value.name) &&
-          variableValues[value.name] is! JsonPathArgument) {
+      if (value is VariableContext && variableValues.containsKey(value.name)) {
         final variableValue = variableValues[value.name];
 
         if (variableValue != null) {
@@ -1709,7 +1784,12 @@ class GraphQL {
 
     if (type is GraphQLObjectType) {
       if (type.isInterface) {
-        possibleTypes = type.possibleTypes;
+        // Not the interfaces that extend this one: a value is of an object type.
+        possibleTypes = [
+          for (var t in type.possibleTypes)
+            if (!t.isInterface) t,
+        ];
+        if (possibleTypes.isEmpty) possibleTypes = type.possibleTypes;
       } else {
         return type;
       }
@@ -1784,11 +1864,11 @@ class GraphQL {
     GraphQLObjectType? objectType,
     SelectionSetContext selectionSet,
     Map<String?, dynamic> variableValues, {
-    List? visitedFragments,
+    Set<String?>? visitedFragments,
     GraphQLObjectType? parentType,
   }) {
     var groupedFields = <String?, List<SelectionContext>>{};
-    visitedFragments ??= [];
+    visitedFragments ??= {};
 
     for (var selection in selectionSet.selections) {
       // @skip and @include apply to fields, fragment spreads and inline
@@ -1819,11 +1899,8 @@ class GraphQL {
         groupForResponseKey.add(selection);
       } else if (selection.fragmentSpread != null) {
         var fragmentSpreadName = selection.fragmentSpread!.name;
-        if (visitedFragments.contains(fragmentSpreadName)) continue;
-        visitedFragments.add(fragmentSpreadName);
-        var fragment = document.definitions
-            .whereType<FragmentDefinitionContext>()
-            .firstWhereOrNull((f) => f.name == fragmentSpreadName);
+        if (!visitedFragments.add(fragmentSpreadName)) continue;
+        var fragment = _fragmentsOf(document)[fragmentSpreadName];
 
         if (fragment == null) continue;
         var fragmentType = fragment.typeCondition;
@@ -1982,25 +2059,15 @@ class GraphQL {
 /// Selections on different object types can differ, as only those of the type an
 /// object has are resolved.
 class _MergeCheck {
-  _MergeCheck(this._document, this._typeOf, this._innermost);
+  _MergeCheck(this._fragments, this._typeOf, this._innermost);
 
   /// How many selections to look at before a request is rejected, so that one
   /// made to be slow to check is not. Far more than any real one has.
   static const _limit = 200000;
 
-  final DocumentContext _document;
+  final Map<String?, FragmentDefinitionContext> _fragments;
   final GraphQLType? Function(TypeConditionContext, GraphQLType) _typeOf;
   final GraphQLType Function(GraphQLType) _innermost;
-
-  late final _fragments = {
-    // The first of a name is the one that is used.
-    for (var fragment
-        in _document.definitions
-            .whereType<FragmentDefinitionContext>()
-            .toList()
-            .reversed)
-      fragment.name: fragment,
-  };
 
   final _ids = Map<SelectionSetContext, int>.identity();
   final _signatures = Map<FieldContext, String>.identity();

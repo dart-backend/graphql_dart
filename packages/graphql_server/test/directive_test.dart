@@ -65,4 +65,98 @@ void main() {
       },
     );
   });
+
+  group('@jsonpath', () {
+    var event = objectType(
+      'Event',
+      fields: [
+        field('id', graphQLString, resolve: (e, _) => e as String),
+        field(
+          'echo',
+          graphQLString,
+          inputs: [GraphQLFieldInput('s', graphQLString)],
+          resolve: (_, args) => '${args['s']}',
+        ),
+      ],
+    );
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field<dynamic, dynamic>('none', event, resolve: (_, _) => null),
+            field<dynamic, dynamic>(
+              'list',
+              listOf<dynamic, dynamic>(event),
+              resolve: (_, _) => ['a'],
+            ),
+            field(
+              'echo',
+              graphQLString,
+              inputs: [GraphQLFieldInput('s', graphQLString)],
+              resolve: (_, args) => '${args['s']}',
+            ),
+          ],
+        ),
+        subscriptionType: objectType(
+          'Subscription',
+          fields: [
+            field<dynamic, dynamic>(
+              'event',
+              event,
+              resolve: (_, _) => Stream.fromIterable([
+                {'event': 'a'},
+                {'event': 'b'},
+              ]),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    test('is read anew for each event of a subscription', () async {
+      var stream = await graphQL.parseAndExecute(
+        r'subscription($id: String @jsonpath(path: "$.event.id")) '
+        r'{ event { id echo(s: $id) } }',
+      ) as Stream;
+      expect(await stream.toList(), [
+        for (var id in ['a', 'b'])
+          {
+            'data': {
+              'event': {'id': id, 'echo': id},
+            },
+          },
+      ]);
+    });
+
+    test('gives the default if its path ends early', () async {
+      for (var name in ['none', 'list']) {
+        var result = await graphQL.parseAndExecute(
+          'query(\$s: String = "default" @jsonpath(path: "\$.$name.id")) '
+          '{ $name { id } echo(s: \$s) }',
+        );
+        expect(result['echo'], 'default', reason: name);
+      }
+      var result = await graphQL.parseAndExecute(
+        r'query($s: String @jsonpath(path: "$.none.id")) '
+        r'{ none { id } echo(s: $s) }',
+      );
+      expect(result['echo'], 'null');
+    });
+
+    test('is an error if it was not read before', () async {
+      await expectLater(
+        graphQL.parseAndExecute(
+          r'query($s: String @jsonpath(path: "$.none.id")) { echo(s: $s) }',
+        ),
+        throwsA(
+          isA<GraphQLException>().having(
+            (e) => e.errors.single.message,
+            'message',
+            startsWith(r'Variable "$s" has no value yet'),
+          ),
+        ),
+      );
+    });
+  });
 }

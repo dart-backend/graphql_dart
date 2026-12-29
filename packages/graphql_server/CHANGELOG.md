@@ -11,6 +11,8 @@
 * **Breaking:** A field that fails is `null`, or its nearest nullable parent is, and the other fields are still resolved, also the later ones of a mutation. `parseAndExecute` still throws a `GraphQLException`, which now has their `data`.
 * **Breaking:** What a resolver throws is the `originalError` of a `GraphQLException`'s error, instead of being thrown as it is.
 * **Breaking:** Its message is "Internal server error", as the original may hold secrets such as SQL or file paths. Throw a `GraphQLException` for messages to clients, or set the new `showInternalErrors` of `GraphQL` during development.
+* **Breaking:** An `Int` of more than 32 bits is an error, with `graphql_schema2` 9.0.0.
+* **Breaking:** `visitedFragments` of `GraphQL.collectFields` is a `Set`, for subclasses that override it.
 * **Breaking:** The locations of errors count from 1, instead of 0.
 
 ### New in 9.1.0
@@ -25,6 +27,7 @@
 ### Fixes in 9.1.0
 
 * **Security:** A variable of an object type, as in `query ($m: Mutation = {wipe: true})`, is rejected, where it ran the resolvers of that type, even of mutations in a query.
+* **Security:** A request with thousands of fragments no longer blocks the server for seconds.
 * **Security:** Errors no longer quote a value that a resolver returned and does not fit its type.
 * **Security:** A request can no longer read `globalVariables` as variables, such as `$__requestctx`. Resolvers still find them among their arguments.
 * **Subscriptions:** The resolver of a subscription finds `globalVariables`, such as `__requestctx`, among its arguments, as other resolvers do.
@@ -46,7 +49,13 @@
 * **Arguments:** An `ID` accepts an integer, and a list a single value, with `graphql_schema2` 9.0.0.
 * **Arguments:** A literal `null` is accepted for a nullable argument.
 * **Variables:** A `null` item is rejected for a variable of a type such as `[Int!]`.
+* **`@jsonpath`:** A variable is read anew for each event of a subscription, where it kept the value of the first.
+* **`@jsonpath`:** A variable takes its default if its path ends at a `null` or a list.
 * **`@jsonpath`:** A path can go through a non-null object field.
+* **Unions and interfaces:** A `Map` returned for an interface is never taken for an interface that extends it.
+* **Variables:** A scalar of the schema named `DateTime` is used for variables too, instead of the built-in `Date`.
+* **Directives:** Types that only the arguments of directives use are known, as variables and in introspection.
+* **Introspection:** Each type is listed once, also with types such as `graphQLPositiveInt`, and the possible types of an interface are only object types.
 * **Introspection:** Default values are GraphQL literals, such as `"text"` with its quotes, which clients can parse.
 * **Introspection:** `__type` is `null` for an unknown name, instead of an error.
 

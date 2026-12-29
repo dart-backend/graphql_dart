@@ -11,6 +11,10 @@
 * Requires Dart 3.14 or later.
 * The whole public API is documented.
 
+### Fixes in 9.0.0
+
+* **Strings:** Strings of millions of characters are read, where they overflowed the stack.
+
 ## 8.0.0
 
 ### Breaking changes in 8.0.0

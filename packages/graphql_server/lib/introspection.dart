@@ -13,7 +13,24 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
   var typeType = _reflectSchemaTypes()!;
   var directiveType = _reflectDirectiveType();
 
-  Set<GraphQLType?>? allTypeSet;
+  // One type of each name. A restricted one, such as graphQLPositiveInt, has
+  // the name of the built-in type, which is listed instead.
+  late final typesByName = () {
+    var byName = <String, GraphQLType>{};
+    for (var type in allTypes.nonNulls) {
+      if (type.name case var name?) byName.putIfAbsent(name, () => type);
+    }
+    for (var type in [
+      graphQLBoolean,
+      graphQLString,
+      graphQLId,
+      graphQLFloat,
+      graphQLInt,
+    ]) {
+      byName[type.name!] = type;
+    }
+    return byName;
+  }();
 
   var schemaType = objectType(
     '__Schema',
@@ -22,7 +39,7 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
       field(
         'types',
         listOf(typeType),
-        resolve: (_, _) => allTypeSet ??= allTypes.toSet(),
+        resolve: (_, _) => typesByName.values.toList(),
       ),
       field('queryType', typeType, resolve: (_, _) => schema.queryType),
       field('mutationType', typeType, resolve: (_, _) => schema.mutationType),
@@ -65,10 +82,7 @@ GraphQLSchema reflectSchema(GraphQLSchema schema, List<GraphQLType?> allTypes) {
       '__type',
       typeType,
       inputs: [GraphQLFieldInput('name', graphQLString.nonNullable())],
-      resolve: (_, args) {
-        var name = args['name'] as String?;
-        return allTypes.firstWhereOrNull((t) => t?.name == name);
-      },
+      resolve: (_, args) => typesByName[args['name']],
     ),
   ];
 
@@ -152,7 +166,7 @@ GraphQLObjectType? _reflectSchemaTypes() {
         listOf(_reflectSchemaTypes()!.nonNullable()),
         resolve: (type, _) {
           if (type is GraphQLObjectType && type.isInterface) {
-            return type.possibleTypes;
+            return type.possibleTypes.where((t) => !t.isInterface).toList();
           } else if (type is GraphQLUnionType) {
             return type.possibleTypes;
           } else {
@@ -536,6 +550,11 @@ List<GraphQLType?> fetchAllTypes(
 
   if (schema.subscriptionType != null) {
     data.add(schema.subscriptionType);
+  }
+
+  for (var directive
+      in schema.directiveTypes ?? const <GraphQLDirectiveType>[]) {
+    data.addAll(directive.inputFields.map((field) => field.type));
   }
 
   return CollectTypes(data).types.toList();

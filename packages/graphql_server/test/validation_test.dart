@@ -424,6 +424,166 @@ void main() {
     );
     expect(e.errors.single.message, startsWith('Bad JSON path "a"'));
   });
+
+  test('many fragments are checked and run in little time', () async {
+    const n = 20000;
+    var text = StringBuffer('{');
+    for (var i = 0; i < n; i++) {
+      text.write(' ...F$i');
+    }
+    text.write(' }');
+    for (var i = 0; i < n; i++) {
+      text.write(' fragment F$i on Query { name }');
+    }
+    var watch = Stopwatch()..start();
+    expect(await run('$text'), {'name': 'root'});
+    // It took more than 20 seconds when it grew with the square of [n].
+    expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+  });
+
+  group('an interface that extends another', () {
+    var node = objectType(
+      'Node',
+      isInterface: true,
+      fields: [field('id', graphQLString)],
+    );
+    var animal = objectType(
+      'Animal',
+      isInterface: true,
+      interfaces: [node],
+      fields: [field('id', graphQLString)],
+    );
+    objectType(
+      'Dog',
+      interfaces: [animal],
+      fields: [field('id', graphQLString), field('bark', graphQLString)],
+    );
+    var nodes = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field<dynamic, dynamic>(
+              'node',
+              node,
+              resolve: (_, _) => {'id': '1', 'bark': 'woof'},
+            ),
+          ],
+        ),
+      ),
+    );
+
+    test('is not the type of a value', () async {
+      expect(
+        await nodes.parseAndExecute(
+          '{ node { __typename id ... on Dog { bark } ... on Animal { a: id } '
+          '} }',
+        ),
+        {
+          'node': {'__typename': 'Dog', 'id': '1', 'bark': 'woof', 'a': '1'},
+        },
+      );
+    });
+
+    test('is not a possible type in introspection', () async {
+      expect(
+        await nodes.parseAndExecute(
+          '{ __type(name: "Node") { possibleTypes { name } } }',
+        ),
+        {
+          '__type': {
+            'possibleTypes': [
+              {'name': 'Dog'},
+            ],
+          },
+        },
+      );
+    });
+  });
+
+  test('types of the arguments of directives are known', () async {
+    var color = enumTypeFromStrings('Color', ['RED']);
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [field('a', graphQLString, resolve: (_, _) => 'a')],
+        ),
+        directiveTypes: [
+          GraphQLDirectiveType(
+            'paint',
+            locations: {DirectiveLocation.field},
+            inputFields: [inputField('c', color.nonNullable())],
+          ),
+        ],
+      ),
+    );
+    expect(
+      await graphQL.parseAndExecute(
+        r'query($c: Color!) { a @paint(c: $c) __type(name: "Color") { kind } }',
+        variableValues: {'c': 'RED'},
+      ),
+      {
+        'a': 'a',
+        '__type': {'kind': 'ENUM'},
+      },
+    );
+  });
+
+  test('introspection lists one type of each name', () async {
+    var graphQL = GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field(
+              'a',
+              graphQLNonEmptyString,
+              inputs: [GraphQLFieldInput('n', graphQLPositiveInt)],
+            ),
+          ],
+        ),
+      ),
+    );
+    var result = await graphQL.parseAndExecute(
+      '{ __schema { types { name } } __type(name: "Int") { description } }',
+    );
+    var names = [for (var t in result['__schema']['types']) t['name']];
+    expect(names, hasLength(names.toSet().length));
+    expect(names, containsAll(['Int', 'String', 'Query', '__Type']));
+    expect(result['__type']['description'], graphQLInt.description);
+  });
+
+  test('a scalar of the schema can be named DateTime', () async {
+    GraphQL of(GraphQLType<dynamic, dynamic> type) => GraphQL(
+      graphQLSchema(
+        queryType: objectType(
+          'Query',
+          fields: [
+            field(
+              'at',
+              graphQLString,
+              inputs: [GraphQLFieldInput<dynamic, dynamic>('t', type)],
+              resolve: (_, args) => '${args['t']}',
+            ),
+          ],
+        ),
+      ),
+    );
+    const query = r'query($t: DateTime) { at(t: $t) }';
+    expect(
+      await of(_DateTime()).parseAndExecute(query, variableValues: {'t': '@5'}),
+      {'at': 'mine @5'},
+    );
+    // Without one, it is another name of Date.
+    expect(
+      await of(graphQLDate).parseAndExecute(
+        query,
+        variableValues: {'t': '2020-01-02T00:00:00.000Z'},
+      ),
+      {'at': '2020-01-02 00:00:00.000Z'},
+    );
+  });
 }
 
 class _Fragile extends GraphQLScalarType<String, String> {
@@ -445,4 +605,12 @@ class _Fragile extends GraphQLScalarType<String, String> {
 
   @override
   GraphQLType<String, String> coerceToInputObject() => this;
+}
+
+class _DateTime extends _Fragile {
+  @override
+  String get name => 'DateTime';
+
+  @override
+  String deserialize(String serialized) => 'mine $serialized';
 }

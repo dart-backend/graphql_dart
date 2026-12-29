@@ -36,4 +36,23 @@ void main() {
       'inner': {'a': 1, 'b': 2},
     });
   });
+
+  test('an Int has 32 bits', () {
+    for (var type in [graphQLInt, graphQLNonNegativeInt]) {
+      expect(type.validate('n', 2147483647).successful, isTrue);
+      expect(type.serialize(2147483647), 2147483647);
+      expect(type.validate('n', 2147483648).successful, isFalse);
+      expect(
+        () => type.serialize(2147483648),
+        throwsA(isA<GraphQLException>()),
+      );
+    }
+    expect(graphQLInt.validate('n', -2147483648).successful, isTrue);
+    expect(graphQLInt.validate('n', -2147483649).successful, isFalse);
+
+    var long = GraphQLNumType<int>('Long');
+    expect(long.validate('n', 99999999999).successful, isTrue);
+    expect(long.serialize(99999999999), 99999999999);
+    expect(graphQLFloat.validate('n', 99999999999).successful, isTrue);
+  });
 }
