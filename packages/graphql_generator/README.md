@@ -55,13 +55,13 @@ final GraphQLObjectType todoItemGraphQLType = objectType(
   isInterface: false,
   isTypeOf: instanceOf<TodoItem>(),
   interfaces: [],
-  fields: [
+  lazyFields: () => [
     field<dynamic, dynamic>(
       'id',
       graphQLId,
       resolve: (obj, _) => obj is TodoItem
           ? obj.id
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "id" of "TodoItem" from a value of type ${obj.runtimeType}: expected a Map or an instance of TodoItem.',
@@ -72,7 +72,7 @@ final GraphQLObjectType todoItemGraphQLType = objectType(
 );
 ```
 
-So a resolver can return either a `TodoItem` or a `Map` with the same fields. A `Map` is read by key before the resolver runs, so a type's resolvers apply only to objects; any other value is a GraphQL error naming the field.
+So a resolver can return either a `TodoItem` or a `Map` with the same fields. A `Map` is read by key, and a field it does not have is `null`; any other value is a GraphQL error naming the field.
 
 Complete example: [`example/main.dart`](https://github.com/dart-backend/graphql_dart/tree/master/packages/graphql_generator/example/main.dart)
 
@@ -81,7 +81,7 @@ Complete example: [`example/main.dart`](https://github.com/dart-backend/graphql_
 The type of a field is inferred from its Dart type:
 
 * `String`, `int`, `double`, `bool` and `DateTime` are `String`, `Int`, `Float`, `Boolean` and `Date`;
-* a class or enum annotated with `@graphQLClass` is its generated type, such as `todoGraphQLType` of `Todo`;
+* a class or enum annotated with `@graphQLClass` is its generated type, such as `todoGraphQLType` of `Todo`, and a subclass without the annotation is that of the annotated superclass;
 * a `List` or other `Iterable` is a list of its item type;
 * the `id` of a [`Model`](https://pub.dev/packages/angel3_model) is an `ID`.
 

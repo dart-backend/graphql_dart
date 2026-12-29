@@ -1,6 +1,21 @@
 import 'package:graphql_schema2/graphql_schema2.dart';
 import 'package:test/test.dart';
 
+/// Types that refer to themselves, and to each other.
+final GraphQLObjectType _user = objectType(
+  'User',
+  lazyFields: () => [
+    field('name', graphQLString),
+    field('friends', listOf(_user.nonNullable())),
+    field('posts', listOf(_post)),
+  ],
+);
+final GraphQLObjectType _post = objectType(
+  'Post',
+  fields: [field('text', graphQLString)],
+  lazyFields: () => [field('author', _user)],
+);
+
 void main() {
   group('interface', () {
     var a = objectType(
@@ -86,5 +101,26 @@ void main() {
     expect(thing('A'), isNot(thing(null)));
     expect(thing('A'), thing('A'));
     expect({thing('A'), thing('B'), thing('A')}, hasLength(2));
+  });
+
+  test('lazyFields can refer to the type itself', () {
+    expect(_user.fields.map((f) => f.name), ['name', 'friends', 'posts']);
+    expect(_post.fields.map((f) => f.name), ['text', 'author']);
+    expect(_post.fields.last.type, same(_user));
+    expect(
+      _user.validate('u', {
+        'name': 'a',
+        'friends': [
+          {'name': 'b'},
+        ],
+        'posts': [
+          {
+            'author': {'name': 'c'},
+          },
+        ],
+      }).successful,
+      isTrue,
+    );
+    expect(_user.coerceToInputObject().name, 'UserInput');
   });
 }

@@ -67,6 +67,7 @@ All GraphQL types are generic, `GraphQLType<Value, Serialized>`: `Value` is the 
 * `objectType` creates a `GraphQLObjectType` with fields, and with `isInterface: true` an interface. Give the types of a union or interface an `isTypeOf`, such as `instanceOf<Dog>()`, if resolvers return model objects rather than `Map`s.
 * `field` creates a field of an object type, with its type, arguments (`inputs`) and `resolve` callback.
 * `listOf` creates a list of another type.
+* If types refer to themselves or to each other, give `objectType` their fields as `lazyFields: () => [...]`.
 * `inputObjectType` and `inputField` create an input object type and its fields.
 * `enumType` and `enumTypeFromStrings` create an enum type.
 
@@ -134,7 +135,7 @@ Future<List<Map<String, dynamic>>> findCharacters(String title) async => [
 ];
 ```
 
-A field without a `resolve` callback is read from its parent by name when the parent is a `Map`. To resolve fields of other objects, such as model classes, give the fields resolvers, or generate them with `package:graphql_generator2`:
+A field is read from its parent by name when the parent is a `Map` that has it. To resolve fields of other objects, such as model classes, give the fields resolvers, or generate them with `package:graphql_generator2`:
 
 ```dart
 class Character {

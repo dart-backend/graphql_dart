@@ -300,6 +300,9 @@ class _GraphQLIdType extends GraphQLStringType {
   @override
   ValidationResult<String> validate(String key, input) =>
       super.validate(key, input is int ? '$input' : input);
+
+  @override
+  String? convert(value) => value is int ? '$value' : super.convert(value);
 }
 
 /// A string type that rejects input shorter than [min].

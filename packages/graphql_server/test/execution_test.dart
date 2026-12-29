@@ -631,4 +631,232 @@ void main() {
       );
     });
   });
+
+  group('a Map', () {
+    test('has its fields read by name, and the others resolved', () async {
+      var user = objectType(
+        'User',
+        fields: [
+          field('first', graphQLString, resolve: (_, _) => 'resolved'),
+          field('empty', graphQLString, resolve: (_, _) => 'resolved'),
+          field('plain', graphQLString),
+          field<dynamic, dynamic>(
+            'full',
+            graphQLString,
+            inputs: [GraphQLFieldInput('end', graphQLString)],
+            resolve: (user, args) => '${user['first']}${args['end']}',
+          ),
+        ],
+      );
+      expect(
+        await run([
+          field<dynamic, dynamic>(
+            'user',
+            user,
+            resolve: (_, _) => {'first': 'A', 'empty': null},
+          ),
+        ], '{ user { first empty plain full(end: "!") } }'),
+        {
+          'user': {'first': 'A', 'empty': null, 'plain': null, 'full': 'A!'},
+        },
+      );
+    });
+
+    test('that is an event does not call the resolver again', () async {
+      var calls = 0;
+      var graphQL = GraphQL(
+        graphQLSchema(
+          queryType: objectType('Query', fields: [field('a', graphQLString)]),
+          subscriptionType: objectType(
+            'Subscription',
+            fields: [
+              field<dynamic, dynamic>(
+                'tick',
+                graphQLInt,
+                resolve: (_, _) {
+                  calls++;
+                  return Stream.value({'other': 1});
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+      var events =
+          await graphQL.parseAndExecute('subscription { tick }') as Stream;
+      expect(await events.toList(), [
+        {
+          'data': {'tick': null},
+        },
+      ]);
+      expect(calls, 1);
+    });
+
+    test('can have an integer as an ID, and the name of an enum', () async {
+      var item = objectType(
+        'Item',
+        fields: [
+          field('id', graphQLId.nonNullable()),
+          field('ids', listOf(graphQLId)),
+          field('color', enumType('Color', {'RED': 'r', 'GREEN': 'g'})),
+        ],
+      );
+      for (var type in [
+        item,
+        GraphQLUnionType('Any', [item]),
+      ]) {
+        expect(
+          await run([
+            field<dynamic, dynamic>(
+              'item',
+              type,
+              resolve: (_, _) => {
+                'id': 5,
+                'ids': [1, 2],
+                'color': 'RED',
+              },
+            ),
+          ], '{ item { ... on Item { id ids color } } }'),
+          {
+            'item': {
+              'id': '5',
+              'ids': ['1', '2'],
+              'color': 'RED',
+            },
+          },
+        );
+      }
+    });
+  });
+
+  test('an integer is an Int of a union rather than an ID', () async {
+    var union = GraphQLUnionType('Any', [
+      objectType('WithId', fields: [field('id', graphQLId)]),
+      objectType('WithInt', fields: [field('id', graphQLInt)]),
+    ]);
+    for (var (id, type) in [(1, 'WithInt'), ('1', 'WithId')]) {
+      expect(
+        await run([
+          field<dynamic, dynamic>('any', union, resolve: (_, _) => {'id': id}),
+        ], '{ any { __typename } }'),
+        {
+          'any': {'__typename': type},
+        },
+      );
+    }
+  });
+
+  group('a Map of a union or interface', () {
+    final owner = objectType(
+      'Owner',
+      isTypeOf: instanceOf<_Pet>(),
+      fields: [
+        field<dynamic, dynamic>(
+          'name',
+          graphQLString,
+          resolve: (obj, _) => (obj as _Pet).name,
+        ),
+      ],
+    );
+    final animal = objectType(
+      'Animal',
+      isInterface: true,
+      fields: [field('name', graphQLString)],
+    );
+    final dog = objectType(
+      'Dog',
+      interfaces: [animal],
+      fields: [
+        field('name', graphQLString),
+        field('bark', graphQLString),
+        field('owner', owner),
+      ],
+    );
+    final cat = objectType(
+      'Cat',
+      interfaces: [animal],
+      fields: [
+        field('name', graphQLString),
+        field('meow', graphQLString),
+        field('owner', owner),
+      ],
+    );
+    final union = GraphQLUnionType('Pet', [dog, cat]);
+    dog.fields.add(field('friends', listOf(union)));
+
+    Future<Object?> pet(GraphQLType type, Object? value, String fields) => run([
+      field<dynamic, dynamic>('pet', type, resolve: (_, _) => value),
+    ], '{ pet { $fields } }');
+
+    test('can hold model objects, and Maps with a __typename', () async {
+      for (var type in [union, animal]) {
+        expect(
+          await pet(
+            type,
+            {
+              'bark': 'w',
+              'owner': _Dog('Ann'),
+              'friends': [
+                {'__typename': 'Cat', 'name': 'Tom'},
+                {'meow': 'm', 'owner': _Dog('Bob')},
+              ],
+            },
+            '... on Dog { bark owner { name } friends { __typename '
+            '... on Cat { name owner { name } } } }',
+          ),
+          {
+            'pet': {
+              'bark': 'w',
+              'owner': {'name': 'Ann'},
+              'friends': [
+                {'__typename': 'Cat', 'name': 'Tom', 'owner': null},
+                {
+                  '__typename': 'Cat',
+                  'name': null,
+                  'owner': {'name': 'Bob'},
+                },
+              ],
+            },
+          },
+        );
+      }
+      // Its fields must still be those of a type.
+      await expectLater(
+        pet(union, {'bark': 1, 'owner': _Dog('Ann')}, '__typename'),
+        throwsA(isA<GraphQLException>()),
+      );
+      await expectLater(
+        pet(union, {'bark': 'w', 'owner': 'Ann'}, '__typename'),
+        throwsA(isA<GraphQLException>()),
+      );
+    });
+
+    test('never has the name of the interface as __typename', () async {
+      expect(await pet(animal, {'name': 'x'}, 'name'), {
+        'pet': {'name': 'x'},
+      });
+      await expectLater(
+        pet(animal, {'name': 'x'}, 'name __typename'),
+        throwsA(
+          isA<GraphQLException>()
+              .having((e) => e.data, 'data', {'pet': null})
+              .having(
+                (e) => e.errors.single.message,
+                'message',
+                startsWith('Cannot tell which type of "Animal"'),
+              )
+              .having((e) => e.errors.single.path, 'path', [
+                'pet',
+                '__typename',
+              ]),
+        ),
+      );
+      expect(
+        await pet(animal, {'__typename': 'Cat', 'name': 'x'}, '__typename'),
+        {
+          'pet': {'__typename': 'Cat'},
+        },
+      );
+    });
+  });
 }

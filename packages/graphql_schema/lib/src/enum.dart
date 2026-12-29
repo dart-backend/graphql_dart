@@ -45,11 +45,13 @@ class GraphQLEnumType<Value> extends GraphQLScalarType<Value, String> {
   /// Creates an enum type of [values].
   GraphQLEnumType(this.name, this.values, {this.description});
 
+  /// The name of [value], a Dart value or already a name.
   @override
   String serialize(Value value) {
     var found =
         values.firstWhereOrNull((v) => v.value == value)?.name ??
-        _nameOfDartEnum(value);
+        _nameOfDartEnum(value) ??
+        values.firstWhereOrNull((v) => v.name == value)?.name;
     if (found == null) {
       throw StateError('"$value" is not a value of the enum "$name".');
     }

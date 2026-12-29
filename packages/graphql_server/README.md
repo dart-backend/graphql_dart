@@ -68,7 +68,7 @@ Clients get the message of a `GraphQLException` that a resolver throws. Anything
 
 For the events of a subscription, which are JSON, `GraphQL.errorsOf(event)` gives these errors. During development, `GraphQL(schema, showInternalErrors: true)` gives clients the original messages.
 
-A request that selects more than 50,000 fields is rejected before it runs, as a short one can select millions through fragments that use each other. Set `maxFields` of `GraphQL` for another limit. The fields of a list count once, however long the list is, so limit the length of lists in your resolvers.
+A request that selects more than 50,000 fields is rejected before it runs, as a short one can select millions through fragments that use each other. Set `maxFields` of `GraphQL` for another limit. The fields of a list count once, however long the list is, so limit the length of lists in your resolvers. A request can also select up to 500 fields of introspection, and not nest its lists, such as `fields`.
 
 See the [API reference](https://pub.dev/documentation/graphql_server2/latest/graphql_server2/GraphQL/parseAndExecute.html) for more.
 
@@ -76,7 +76,7 @@ HTTP handling, like `graphQLHttp` in `graphql-js`, is not included, as it depend
 
 ## Resolving fields
 
-A field's `resolve` callback gets its parent value and its arguments. A field without one is read from its parent by name, when the parent is a `Map`. For other parents, such as model objects:
+A field's `resolve` callback gets its parent value and its arguments. If the parent is a `Map` with the field's name as a key, the field is that value, and the callback is not called. A field without a callback is `null` if the `Map` does not have it. For other parents, such as model objects:
 
 * give the fields resolvers, or generate types whose fields have them with [`package:graphql_generator2`](https://pub.dev/packages/graphql_generator2); or
 * pass a `defaultFieldResolver` to `GraphQL`, which resolves the fields that have no resolver.
@@ -85,7 +85,7 @@ A field that can be resolved neither way is an error that names the field, rathe
 
 For a union or interface, return a model object whose type has an `isTypeOf`, or a `Map` with the fields of only one of the types. A `Map` can also name its type: `{'__typename': 'Dog', 'name': 'Rex'}`.
 
-Values are converted to their GraphQL type when they are output: a `DateTime`, or an ISO 8601 string such as those a `MapService` stores, for a `Date`; a Dart enum value for an enum. Arguments and variables are validated against their types, and an `Int` is accepted where a `Float` is expected, an integer for an `ID`, and a single value for a list.
+Values are converted to their GraphQL type when they are output: a `DateTime`, or an ISO 8601 string such as those a `MapService` stores, for a `Date`; a Dart enum value for an enum; an integer for an `ID`. Arguments and variables are validated against their types, and an `Int` is accepted where a `Float` is expected, an integer for an `ID`, and a single value for a list.
 
 ## Subscriptions
 

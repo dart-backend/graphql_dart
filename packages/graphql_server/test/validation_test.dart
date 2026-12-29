@@ -660,17 +660,52 @@ void main() {
     test('by nesting the lists of introspection, is rejected', () async {
       const nested = 'fields { type { ofType { fields { name } } } }';
       expect(
-        await of().parseAndExecute('{ __type(name: "Deep") { $nested } }'),
+        await of().parseAndExecute(
+          '{ __type(name: "Deep") { fields { type { ofType { name } } } '
+          'interfaces { name } } }',
+        ),
         isMap,
       );
       for (var query in [
-        '{ __type(name: "Deep") { fields { type { $nested } } } }',
+        '{ __type(name: "Deep") { $nested } }',
         '{ __schema { types { ...T } } } '
             'fragment T on __Type { possibleTypes { ofType { ...U } } } '
-            'fragment U on __Type { x: interfaces { $nested } }',
+            'fragment U on __Type { x: interfaces { name } }',
       ]) {
-        await expectLater(of().parseAndExecute(query), fails('too deep'));
+        await expectLater(
+          of().parseAndExecute(query),
+          fails('nests a list of introspection'),
+        );
       }
+    });
+
+    test('of introspection, is rejected', () async {
+      String names(int count) =>
+          [for (var i = 0; i < count; i++) 'a$i: name'].join(' ');
+      expect(
+        await of().parseAndExecute(
+          '{ __schema { types { fields { ${names(300)} } } } }',
+        ),
+        isMap,
+      );
+      for (var query in [
+        '{ __schema { types { fields { ${names(600)} } } } }',
+        // Together, though each has fewer.
+        '{ a: __schema { types { ...N } } b: __schema { types { ...N } } } '
+            'fragment N on __Type { ${names(300)} }',
+      ]) {
+        await expectLater(
+          of(maxFields: null).parseAndExecute(query),
+          fails('more than 500 fields of introspection'),
+        );
+      }
+      // Others are not limited to that.
+      expect(
+        await of().parseAndExecute(
+          '{ deep { ${[for (var i = 0; i < 600; i++) 'a$i: n'].join(' ')} } }',
+        ),
+        isMap,
+      );
     });
 
     test('does not include fields of the schema named so', () async {

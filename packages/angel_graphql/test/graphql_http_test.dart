@@ -11,6 +11,7 @@ import 'package:test/test.dart';
 
 /// The requests of `graphQLHttp`: https://github.com/dart-backend/graphql_dart/issues/17
 void main() {
+  late Angel app;
   late AngelHttp http;
   late Uri uri;
   late HttpClient client;
@@ -88,7 +89,7 @@ void main() {
       ),
     );
     logger = Logger.detached('test');
-    var app = Angel(logger: logger);
+    app = Angel(logger: logger);
     app.all('/graphql', graphQLHttp(graphQL));
     app.all('/debug', graphQLHttp(GraphQL(schema, showInternalErrors: true)));
     app.all('/ticks', graphQLHttp(ticks));
@@ -436,5 +437,32 @@ void main() {
       'data': {'tick': 1},
     });
     expect(started, 1);
+  });
+
+  test('an application/graphql body has the limit of maxBodySize', () async {
+    app.maxBodySize = 1000;
+    Future<Object?> post(List<int> body) async {
+      var request = await client.postUrl(uri);
+      request.headers.contentType = ContentType('application', 'graphql');
+      request.add(body);
+      return send(request);
+    }
+
+    expect(await post(utf8.encode('{ hello }')), {
+      'data': {'hello': 'Hello, world!'},
+    });
+    expect(await post(utf8.encode('{ hello }${' ' * 5000}')), {
+      'errors': [
+        {'message': 'Request body exceeds the limit of 1000 bytes.'},
+      ],
+    });
+    expect(status, 413);
+
+    expect(await post([0xff, 0xfe]), {
+      'errors': [
+        {'message': 'The request body is not valid UTF-8.'},
+      ],
+    });
+    expect(status, 400);
   });
 }

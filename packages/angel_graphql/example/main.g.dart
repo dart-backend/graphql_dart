@@ -234,13 +234,13 @@ final GraphQLObjectType todoGraphQLType = objectType(
   description: 'A task that might not be completed yet. **Yay! Markdown!**',
   isTypeOf: instanceOf<TodoEntity>(),
   interfaces: [],
-  fields: [
+  lazyFields: () => [
     field<dynamic, dynamic>(
       'id',
       graphQLId,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.id
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "id" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -251,7 +251,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       graphQLDate,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.createdAt
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "created_at" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -262,7 +262,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       graphQLDate,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.updatedAt
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "updated_at" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -273,7 +273,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       graphQLString,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.text
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "text" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -285,7 +285,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       deprecationReason: 'Use `completion_status` instead.',
       resolve: (obj, _) => obj is TodoEntity
           ? obj.completed
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "completed" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',
@@ -296,7 +296,7 @@ final GraphQLObjectType todoGraphQLType = objectType(
       completionStatusGraphQLType,
       resolve: (obj, _) => obj is TodoEntity
           ? obj.completionStatus
-          : obj == null
+          : obj == null || obj is Map
           ? null
           : throw GraphQLException.fromMessage(
               'Cannot resolve field "completion_status" of "Todo" from a value of type ${obj.runtimeType}: expected a Map or an instance of Todo.',

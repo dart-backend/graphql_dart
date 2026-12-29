@@ -304,4 +304,93 @@ class Item extends Base {}
     expect(interfacesOf('Item'), 'nodeGraphQLType');
     expect(await compileErrors(source), isEmpty);
   }, timeout: timeout);
+
+  test('models can refer to themselves and to each other', () async {
+    const source = '''
+@graphQLClass
+class User {
+  List<User>? friends;
+  List<Post>? posts;
+}
+
+@graphQLClass
+class Post {
+  User? author;
+}
+''';
+    var code = await generate(source);
+    // Created after the variable is set: otherwise it would read itself.
+    expect(code, contains('lazyFields: () => ['));
+    expect(code, contains('listOf(userGraphQLType)'));
+    expect(code, isNot(contains(' fields: [')));
+    expect(await compileErrors(source), isEmpty);
+  }, timeout: timeout);
+
+  test('uses the type of the nearest annotated superclass', () async {
+    const source = '''
+@graphQLClass
+class Animal {
+  String? name;
+}
+
+class Dog extends Animal {}
+
+@graphQLClass
+class Home {
+  Dog? pet;
+  List<Dog>? pets;
+}
+
+@graphQLClass
+class Robo implements Dog {
+  @override
+  String? name;
+}
+''';
+    var code = (await generate(source)).replaceAll(RegExp(r'\s'), '');
+    expect(code, contains("'pet',animalGraphQLType"));
+    expect(code, contains("'pets',listOf(animalGraphQLType)"));
+    expect(code, contains('interfaces:[animalGraphQLType]'));
+    expect(await compileErrors(source), isEmpty);
+  }, timeout: timeout);
+
+  test('keeps the prefix of an import', () async {
+    const others = {
+      'o.dart': '''
+import 'package:graphql_schema2/graphql_schema2.dart';
+
+GraphQLType myType() => graphQLString;
+
+class Types {
+  static GraphQLType id() => graphQLId;
+}
+
+@graphQLClass
+class Other {}
+
+final GraphQLObjectType otherGraphQLType = objectType('Other');
+''',
+    };
+    const source = '''
+@graphQLClass
+class Item {
+  @GraphQLDocumentation(type: o.myType)
+  String? a;
+
+  @GraphQLDocumentation(type: o.Types.id)
+  String? b;
+
+  o.Other? other;
+}
+''';
+    const imports = "import 'o.dart' as o;";
+    var code = await generate(source, others: others, imports: imports);
+    expect(code, contains('o.myType()'));
+    expect(code, contains('o.Types.id()'));
+    expect(code, contains('o.otherGraphQLType'));
+    expect(
+      await compileErrors(source, others: others, imports: imports),
+      isEmpty,
+    );
+  }, timeout: timeout);
 }

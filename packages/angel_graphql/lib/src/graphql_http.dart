@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_validate/server.dart';
@@ -37,6 +38,31 @@ const _preflightHeaders = [
   // As Apollo Server names it, so clients set up for that work.
   'Apollo-Require-Preflight',
 ];
+
+/// The body of [req], which is read here as Angel parses none of this type;
+/// like Angel, it refuses one larger than [RequestContext.maxBodySize].
+Future<String> _readText(RequestContext req, ResponseContext res) async {
+  var limit = req.maxBodySize;
+  var bytes = BytesBuilder(copy: false);
+  await for (var chunk in req.body ?? const Stream<List<int>>.empty()) {
+    if (limit != null && bytes.length + chunk.length > limit) {
+      res.statusCode = HttpStatus.requestEntityTooLarge;
+      throw AngelHttpException(
+        statusCode: HttpStatus.requestEntityTooLarge,
+        message: 'Request body exceeds the limit of $limit bytes.',
+      );
+    }
+    bytes.add(chunk);
+  }
+  try {
+    return utf8.decode(bytes.takeBytes());
+  } on FormatException {
+    res.statusCode = HttpStatus.badRequest;
+    throw AngelHttpException.badRequest(
+      message: 'The request body is not valid UTF-8.',
+    );
+  }
+}
 
 /// Puts [file] at [path], such as `variables.files.0`, of the multipart
 /// request's [variables], replacing the `null` there.
@@ -286,7 +312,7 @@ RequestHandler graphQLHttp(
         }
       } else if (req.method == 'POST') {
         if (req.headers!.contentType?.mimeType == graphQlContentType.mimeType) {
-          var text = await utf8.decoder.bind(req.body!).join();
+          var text = await _readText(req, res);
           checkSubscription(text, null);
           return await sendGraphQLResponse(
             await graphQL.parseAndExecute(

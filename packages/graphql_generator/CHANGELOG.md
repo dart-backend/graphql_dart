@@ -13,6 +13,9 @@
 
 ### Fixes in 9.0.0
 
+* **Types:** Models can refer to themselves, or to each other, where using their types overflowed the stack. Run the generator again to get this.
+* **Types:** A field or interface whose class has no `@graphQLClass`, but a superclass that has, gets the type of that superclass, where the code did not compile.
+* **Types:** Types and `type` callbacks of an import with a prefix keep the prefix.
 * **Types:** `@GraphQLDocumentation(type: ...)` sets the type of a field, where it was ignored.
 * **Interfaces:** A type implements the interfaces of its superclasses, as in `class Dog extends Animal`, where it only had those after `implements`.
 * **Descriptions:** Backslashes in a doc comment or deprecation message are kept, where they were lost or did not compile, and blank lines no longer show as `///`.

@@ -1399,6 +1399,20 @@ class GraphQL {
       dynamic value;
 
       if (fieldName == '__typename') {
+        if (objectType.isInterface) {
+          throw GraphQLException(
+            _errorsOf(
+              GraphQLException.fromMessage(
+                'Cannot tell which type of "${objectType.name}" this is, as it '
+                'fits several. Give the Map a "__typename", or the types an '
+                'isTypeOf callback.',
+              ),
+              StackTrace.current,
+              [...path, responseKey],
+              fields.first,
+            ),
+          );
+        }
         value = objectType.name;
       } else {
         final fieldType = objectType.fields
@@ -1628,8 +1642,9 @@ class GraphQL {
 
   /// The value of a field of [objectValue].
   ///
-  /// It is read by name from a [Map]; otherwise the field's resolver is called,
-  /// or [defaultFieldResolver] if it has none.
+  /// It is read by name from a [Map] that has it; otherwise the field's resolver
+  /// is called, or [defaultFieldResolver] if it has none and [objectValue] is
+  /// not a [Map].
   Future<T?> resolveFieldValue<T>(
     GraphQLObjectType objectType,
     T objectValue,
@@ -1639,7 +1654,11 @@ class GraphQL {
     final field = objectType.fields.firstWhere((f) => f.name == fieldName);
     final fieldResolve = field.resolve;
 
-    if (objectValue is Map) {
+    // The resolver of a subscription gives its events, not a field of them.
+    if (objectValue is Map &&
+        (fieldResolve == null ||
+            objectValue.containsKey(fieldName) ||
+            identical(objectType, _schema.subscriptionType))) {
       return objectValue[fieldName] as T;
     } else if (fieldResolve == null) {
       if (defaultFieldResolver != null) {
@@ -1862,6 +1881,12 @@ class GraphQL {
       }
     }
 
+    // It may hold what only its own fields can tell the type of, such as model
+    // objects, which are resolved, and checked, after this.
+    if (types.isEmpty) {
+      types.addAll(possibleTypes.where((t) => _fits(t, fieldName!, fields)));
+    }
+
     if (types.isNotEmpty) {
       if (types.length == 1) {
         return types.first;
@@ -1880,6 +1905,46 @@ class GraphQL {
       ['Cannot convert value $result to type $type.', ...errors].join(' '),
     );
   }
+
+  /// Whether [fields], the value of [fieldName], are those of [type], without
+  /// looking into the objects among them.
+  bool _fits(
+    GraphQLObjectType type,
+    String fieldName,
+    Map<String, dynamic> fields,
+  ) {
+    if (type.isInterface) return false;
+    var plain = GraphQLObjectType(type.name, null);
+    var plainFields = {...fields};
+    for (var field in type.fields) {
+      var inner = _innermost(field.type);
+      if (inner is! GraphQLObjectType && inner is! GraphQLUnionType) {
+        plain.fields.add(field);
+        // An integer is an ID if no other type has a better match.
+        if (inner == graphQLId && plainFields[field.name] != null) {
+          plainFields.update(field.name, (v) => field.type.convert(v) ?? v);
+        }
+        continue;
+      }
+      var value = plainFields.remove(field.name);
+      if (value == null
+          ? field.type is GraphQLNonNullableType
+          : !_hasShape(field.type, value)) {
+        return false;
+      }
+    }
+    return plain.validate(fieldName, plainFields).successful;
+  }
+
+  /// Whether [value] could be of [type], an object type or lists of one.
+  bool _hasShape(GraphQLType type, Object? value) => switch (type) {
+    GraphQLNonNullableType(:var ofType) => _hasShape(ofType, value),
+    GraphQLListType(:var ofType) =>
+      value is Iterable &&
+          value.every((v) => v == null || _hasShape(ofType, v)),
+    _ =>
+      value is! Iterable && value is! String && value is! num && value is! bool,
+  };
 
   /// Merges the selection sets of [fields], which share a response key.
   SelectionSetContext mergeSelectionSets(List<SelectionContext> fields) {
@@ -2100,6 +2165,10 @@ class GraphQL {
   }
 }
 
+/// How many fields selections have, with those within them, how many of those
+/// are of introspection, and whether they have one of [_MergeCheck._typeLists].
+typedef _Counts = ({int fields, int introspected, bool hasTypeList});
+
 /// Checks that the selections that share a response key are of one field, with
 /// the same arguments, as they are resolved once.
 ///
@@ -2115,17 +2184,26 @@ class _MergeCheck {
   /// made to be slow to check is not. Far more than any real one has.
   static const _limit = 200000;
 
-  /// The fields of `__Type` that are lists of what leads to other types. Each
-  /// one within another multiplies the result by the size of the schema, so
-  /// they can only be nested once: more than tools need, and what graphql-js
-  /// allows too.
+  /// The fields of `__Type` that are lists of what leads to other types.
+  ///
+  /// Each one within another multiplies the result by the size of the schema,
+  /// so they cannot be nested, which tools do not need.
   static const _typeLists = {
     'fields',
     'interfaces',
     'possibleTypes',
     'inputFields',
   };
-  static const _maxTypeLists = 2;
+
+  /// How many fields of introspection a request can select. Each is resolved for
+  /// every field of the schema, at worst. Tools select about 250.
+  static const _maxIntrospected = 500;
+
+  static const _Counts _nothing = (
+    fields: 0,
+    introspected: 0,
+    hasTypeList: false,
+  );
 
   /// Where counts of fields stop, so that they do not overflow.
   static const _countless = 1 << 40;
@@ -2137,14 +2215,16 @@ class _MergeCheck {
 
   final _ids = Map<SelectionSetContext, int>.identity();
   final _signatures = Map<FieldContext, String>.identity();
-  final _checked = <String, ({int fields, int typeLists})>{};
+  final _checked = <String, _Counts>{};
   final _errors = <GraphQLExceptionError>[];
   var _count = 0;
 
   /// Throws if selections within [selectionSet], on [type], conflict, or are
   /// too many.
   void check(SelectionSetContext selectionSet, GraphQLType type) {
-    var (:fields, typeLists: _) = _check([(selectionSet, type)]);
+    var (:fields, :introspected, hasTypeList: _) = _check([
+      (selectionSet, type),
+    ]);
     if (_errors.isNotEmpty) throw GraphQLException(_errors);
     if (_maxFields case var most? when fields > most) {
       throw GraphQLException.fromMessage(
@@ -2152,15 +2232,18 @@ class _MergeCheck {
         'counting those of a fragment each time it is used.',
       );
     }
+    if (introspected > _maxIntrospected) {
+      throw GraphQLException.fromMessage(
+        'The request is too complex: it selects more than $_maxIntrospected '
+        'fields of introspection.',
+      );
+    }
   }
 
   /// Checks [sets], which are merged, each on its type.
   ///
-  /// Returns how many fields they select, at most, for one object, with those
-  /// within them, and how deep they nest [_typeLists].
-  ({int fields, int typeLists}) _check(
-    List<(SelectionSetContext, GraphQLType)> sets,
-  ) {
+  /// Returns what they select, at most, for one object.
+  _Counts _check(List<(SelectionSetContext, GraphQLType)> sets) {
     var ids = {
       for (var (set, type) in sets)
         '${_ids.putIfAbsent(set, () => _ids.length)} ${_nameOf(type)}',
@@ -2174,7 +2257,7 @@ class _MergeCheck {
       _collect(set, type, fields, spread);
     }
 
-    var count = 0, typeLists = 0;
+    var count = 0, introspected = 0, hasTypeList = false;
     for (var MapEntry(:key, value: selections) in fields.entries) {
       count++;
       if (selections.length == 1 && selections.single.$1.selectionSet == null) {
@@ -2191,18 +2274,24 @@ class _MergeCheck {
             type.possibleTypes.isNotEmpty;
         (isShared ? shared : byType[_nameOf(type)] ??= []).add(selection);
       }
-      var most = 0;
+      var most = 0, mostIntrospected = 0;
       for (var ofType in byType.isEmpty ? [shared] : byType.values) {
         var within = _checkMerged(
           key,
           byType.isEmpty ? shared : [...shared, ...ofType],
         );
         most = max(most, within.fields);
-        typeLists = max(typeLists, within.typeLists);
+        mostIntrospected = max(mostIntrospected, within.introspected);
+        hasTypeList |= within.hasTypeList;
       }
       count = min(count + most, _countless);
+      introspected = min(introspected + mostIntrospected, _countless);
     }
-    return _checked[id] = (fields: count, typeLists: typeLists);
+    return _checked[id] = (
+      fields: count,
+      introspected: introspected,
+      hasTypeList: hasTypeList,
+    );
   }
 
   /// A name of [type] that differs from those of types that share its `name`.
@@ -2213,7 +2302,7 @@ class _MergeCheck {
 
   /// Checks [selections], which are resolved as one field for the response key
   /// [key], and then their own selections; returns the counts of [_check].
-  ({int fields, int typeLists}) _checkMerged(
+  _Counts _checkMerged(
     String key,
     List<(FieldContext, GraphQLType)> selections,
   ) {
@@ -2235,7 +2324,7 @@ class _MergeCheck {
           ],
         ),
       );
-      return (fields: 0, typeLists: 0);
+      return _nothing;
     }
 
     var sets = [
@@ -2250,19 +2339,24 @@ class _MergeCheck {
             ),
           ),
     ];
-    if (sets.isEmpty) return (fields: 0, typeLists: 0);
-    var (:fields, :typeLists) = _check(sets);
+    if (sets.isEmpty) return _nothing;
+    var (:fields, :introspected, :hasTypeList) = _check(sets);
+    if (_name(first) case '__schema' || '__type') introspected = fields;
     if (firstType.name == '__Type' && _typeLists.contains(_name(first))) {
-      typeLists++;
-      if (typeLists > _maxTypeLists) {
+      if (hasTypeList) {
         throw GraphQLException.fromSourceSpan(
-          'The request nests the lists of introspection, such as "fields", too '
-          'deep.',
+          'The request nests a list of introspection, such as "fields", within '
+          'another.',
           first.fieldName.span!,
         );
       }
+      hasTypeList = true;
     }
-    return (fields: fields, typeLists: typeLists);
+    return (
+      fields: fields,
+      introspected: introspected,
+      hasTypeList: hasTypeList,
+    );
   }
 
   /// Adds the fields of [set], on [type], to [fields] by response key, with

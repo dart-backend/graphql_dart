@@ -591,6 +591,23 @@ void main() {
     expect(failed.successful, isFalse);
     expect(failed.errors, ['Expected "n" to be even.']);
   });
+
+  group('output coercion', () {
+    test('an ID accepts an integer', () {
+      expect(graphQLId.convert(5), '5');
+      expect(listOf(graphQLId).convert([5, 'a']), ['5', 'a']);
+      expect(graphQLId.convert(1.5), isNull);
+    });
+
+    test('an enum accepts the name of a value', () {
+      var color = enumType('Color', {'RED': 'r', 'GREEN': 'RED'});
+      expect(color.serialize('r'), 'RED');
+      // A value comes before a name.
+      expect(color.serialize('RED'), 'GREEN');
+      expect(color.serialize('GREEN'), 'GREEN');
+      expect(() => color.serialize('BLUE'), throwsStateError);
+    });
+  });
 }
 
 enum _Status { done, other }

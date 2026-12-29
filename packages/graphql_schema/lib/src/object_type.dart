@@ -17,7 +17,11 @@ class GraphQLObjectType
   final String? description;
 
   /// The list of fields that an object of this type is expected to have.
-  final List<GraphQLObjectField> fields = [];
+  ///
+  /// Those of `lazyFields` are created when this is first read.
+  late final List<GraphQLObjectField> fields = [...?_lazyFields?.call()];
+
+  final Iterable<GraphQLObjectField> Function()? _lazyFields;
 
   /// `true` if this type should be treated as an *interface*, which child types can [inheritFrom].
   ///
@@ -62,12 +66,17 @@ class GraphQLObjectType
       List<GraphQLObjectType>.unmodifiable(_possibleTypes);
 
   /// Creates a type without fields; `objectType` is a shorthand that adds them.
+  ///
+  /// [lazyFields] creates its fields when they are first needed, rather than
+  /// now, so that they can refer to the variable that this type is assigned to,
+  /// or to types that refer back to it.
   GraphQLObjectType(
     this.name,
     this.description, {
     this.isInterface = false,
     this.polymorphicName,
     this.isTypeOf,
+    this._lazyFields,
   });
 
   /// The input type [coerceToInputObject] built for this type, set before its
@@ -415,7 +424,8 @@ bool _compareOnce(Object a, Object b, bool Function() compare) {
 }
 
 /// Whether [value] could be output of [type] without the coercions that only
-/// input has: of a single value to a list, and of an integer to an ID.
+/// input has, of a single value to a list, and without an integer for an ID, as
+/// that tells it from an `Int` of another type of a union.
 bool _isOutputShape(GraphQLType type, dynamic value) => switch (type) {
   GraphQLNonNullableType(:var ofType) => _isOutputShape(ofType, value),
   GraphQLListType(:var ofType) =>
